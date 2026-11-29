@@ -15,7 +15,6 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
-import io.github.superveryfastcar.dynamicleaves.season.TreeOrder;
 import io.github.superveryfastcar.dynamicleaves.shape.CardPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
@@ -75,14 +74,10 @@ public final class LeafCalendarGameTests {
     /** The seasons of the Calendar mod as it ships: four of 14 days, the year starts with spring. */
     private static final CalendarRules YEAR = CalendarRules.DEFAULT;
 
-    /**
-     * The schedules of the three kinds that shed by default. The birch of
-     * these tests sheds from the twigs outward, the other order, so that
-     * both orders are tested; the mod's own birch goes the usual way.
-     */
-    private static final LeafSchedule BIRCH = new LeafSchedule(0, TreeOrder.INSIDE_OUT);
-    private static final LeafSchedule OAK = new LeafSchedule(1, TreeOrder.OUTSIDE_IN);
-    private static final LeafSchedule DARK_OAK = new LeafSchedule(2, TreeOrder.OUTSIDE_IN);
+    /** The schedules of the three kinds that shed by default. */
+    private static final LeafSchedule BIRCH = new LeafSchedule(0);
+    private static final LeafSchedule OAK = new LeafSchedule(1);
+    private static final LeafSchedule DARK_OAK = new LeafSchedule(2);
 
     /** The order of the stages in autumn and in spring; a spot only ever moves forward in it. */
     private static final List<LeafStage> FALL = List.of(LeafStage.FULL, LeafStage.THIN, LeafStage.THINNER, LeafStage.LAST, LeafStage.BARE);
@@ -113,8 +108,9 @@ public final class LeafCalendarGameTests {
             return new Spot((int) (hash & 1023) - 512, 60 + (int) (hash >> 10 & 63), (int) (hash >> 16 & 1023) - 512, 1 + (int) (hash >> 26 & 3));
         }
 
+        /** What the spot shows by a clock, in a place whose seasons are the calendar's. */
         LeafStage at(LeafClock clock, LeafSchedule schedule) {
-            return clock.stage(schedule, x, y, z, depth);
+            return clock.stage(clock.calendarMoment(), schedule, x, y, z, depth);
         }
     }
 
@@ -237,48 +233,42 @@ public final class LeafCalendarGameTests {
 
     /**
      * Within one tree the spots go in order of their depth in the crown:
-     * from the far edge inward or from the twigs outward in autumn, as the
-     * kind says, and always from the twigs outward in spring.
+     * from the far edge inward in autumn, so that the last leaves hang on
+     * at the twigs, and from the twigs outward in spring.
      */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void spotsGoInOrder(GameTestHelper helper) {
         // No delay by place, so that all made-up spots belong to "one tree".
         SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.4, 0.6, 4, Map.of());
         long fallStart = stepOn(settings, YEAR, Season.WINTER, 0) - 28;
-        for (TreeOrder order : TreeOrder.values()) {
-            LeafSchedule schedule = new LeafSchedule(0, order);
-            // When, on average, the spots of each depth have lost all leaves, and when they are in full leaf again.
-            double[] bareAt = new double[5];
-            double[] fullAt = new double[5];
-            int[] count = new int[5];
-            for (int number = 0; number < 2000; number++) {
-                Spot spot = Spot.number(number);
-                count[spot.depth()]++;
-                for (long step = 0; step <= 28; step++) {
-                    if (spot.at(LeafClock.of(settings, YEAR, fallStart + step), schedule) != LeafStage.BARE) {
-                        bareAt[spot.depth()] += 1;
-                    }
-                    if (spot.at(LeafClock.of(settings, YEAR, step), schedule) != LeafStage.FULL) {
-                        fullAt[spot.depth()] += 1;
-                    }
+        LeafSchedule schedule = new LeafSchedule(0);
+        // When, on average, the spots of each depth have lost all leaves, and when they are in full leaf again.
+        double[] bareAt = new double[5];
+        double[] fullAt = new double[5];
+        int[] count = new int[5];
+        for (int number = 0; number < 2000; number++) {
+            Spot spot = Spot.number(number);
+            count[spot.depth()]++;
+            for (long step = 0; step <= 28; step++) {
+                if (spot.at(LeafClock.of(settings, YEAR, fallStart + step), schedule) != LeafStage.BARE) {
+                    bareAt[spot.depth()] += 1;
+                }
+                if (spot.at(LeafClock.of(settings, YEAR, step), schedule) != LeafStage.FULL) {
+                    fullAt[spot.depth()] += 1;
                 }
             }
-            for (int depth = 1; depth <= 4; depth++) {
-                check(count[depth] > 300, "enough made-up spots of depth " + depth);
-                bareAt[depth] /= count[depth];
-                fullAt[depth] /= count[depth];
-            }
-            String what = order + ": steps until bare by depth 1 to 4: " + String.format(Locale.ROOT, "%.1f %.1f %.1f %.1f; until full: %.1f %.1f %.1f %.1f",
-                    bareAt[1], bareAt[2], bareAt[3], bareAt[4], fullAt[1], fullAt[2], fullAt[3], fullAt[4]);
-            DynamicLeaves.LOGGER.info("Dynamic Leaves test: {}", what);
-            for (int depth = 1; depth < 4; depth++) {
-                if (order == TreeOrder.OUTSIDE_IN) {
-                    check(bareAt[depth] + 0.5 < bareAt[depth + 1], "outside in: the far edge is bare first. " + what);
-                } else {
-                    check(bareAt[depth] > bareAt[depth + 1] + 0.5, "inside out: the spots at the twigs are bare first. " + what);
-                }
-                check(fullAt[depth] > fullAt[depth + 1] + 0.5, "in spring the spots at the twigs are in leaf first. " + what);
-            }
+        }
+        for (int depth = 1; depth <= 4; depth++) {
+            check(count[depth] > 300, "enough made-up spots of depth " + depth);
+            bareAt[depth] /= count[depth];
+            fullAt[depth] /= count[depth];
+        }
+        String what = "steps until bare by depth 1 to 4: " + String.format(Locale.ROOT, "%.1f %.1f %.1f %.1f; until full: %.1f %.1f %.1f %.1f",
+                bareAt[1], bareAt[2], bareAt[3], bareAt[4], fullAt[1], fullAt[2], fullAt[3], fullAt[4]);
+        DynamicLeaves.LOGGER.info("Dynamic Leaves test: {}", what);
+        for (int depth = 1; depth < 4; depth++) {
+            check(bareAt[depth] + 0.5 < bareAt[depth + 1], "in autumn the far edge is bare first. " + what);
+            check(fullAt[depth] > fullAt[depth + 1] + 0.5, "in spring the spots at the twigs are in leaf first. " + what);
         }
         // With the order strictly by depth and no delay by place, spots of one depth change together.
         SeasonSettings strict = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 1.0, 4, Map.of());
@@ -333,7 +323,8 @@ public final class LeafCalendarGameTests {
     /** The first step of the fall at which a birch spot at the far edge of a crown is no longer in full leaf. */
     private static int firstFallStep(SeasonSettings settings, long fallStart, int x, int z) {
         for (int step = 0; step <= 28; step++) {
-            if (LeafClock.of(settings, YEAR, fallStart + step).stage(BIRCH, x, 70, z, 1) != LeafStage.FULL) {
+            LeafClock clock = LeafClock.of(settings, YEAR, fallStart + step);
+            if (clock.stage(clock.calendarMoment(), BIRCH, x, 70, z, 1) != LeafStage.FULL) {
                 return step;
             }
         }
@@ -353,7 +344,7 @@ public final class LeafCalendarGameTests {
                 standard.withStepsPerDay(48),
                 new SeasonSettings(true, 2, 2, 1, 30, 30, 1, 3, 0.05, 0.0, 7, Map.of())};
         CalendarRules[] years = {YEAR, new CalendarRules(1, 1, 1, 1, true), new CalendarRules(2, 5, 3, 9, false), new CalendarRules(30, 2, 30, 1, true)};
-        LeafSchedule late = new LeafSchedule(LeafSchedule.MAX_START_DAY, TreeOrder.INSIDE_OUT);
+        LeafSchedule late = new LeafSchedule(LeafSchedule.MAX_START_DAY);
         for (SeasonSettings settings : rulesOfLeaves) {
             for (CalendarRules rules : years) {
                 long year = stepsPerYear(settings, rules);
@@ -405,15 +396,14 @@ public final class LeafCalendarGameTests {
         check(wild.shiftPatch() == SeasonSettings.MIN_PATCH && wild.stepsPerDay() == SeasonSettings.MAX_STEPS, "patch and steps in range");
         check(wild.spotShare() == 1.0 && wild.depthWeight() == 0.0 && wild.deepest() == SeasonSettings.MAX_DEEPEST, "shares and depth in range");
         check(wild.kinds().isEmpty(), "no kinds is an empty list");
-        LeafSchedule schedule = new LeafSchedule(-3, null);
-        check(schedule.startDay() == 0.0 && schedule.order() == TreeOrder.OUTSIDE_IN, "a schedule out of range is pulled back");
-        check(new LeafSchedule(1e9, TreeOrder.INSIDE_OUT).startDay() == LeafSchedule.MAX_START_DAY, "a kind starts at most " + LeafSchedule.MAX_START_DAY + " days in");
+        check(new LeafSchedule(-3).startDay() == 0.0 && new LeafSchedule(Double.NaN).startDay() == 0.0, "a schedule out of range is pulled back");
+        check(new LeafSchedule(1e9).startDay() == LeafSchedule.MAX_START_DAY, "a kind starts at most " + LeafSchedule.MAX_START_DAY + " days in");
 
         SeasonSettings standard = SeasonSettings.DEFAULT;
         check(standard.enabled() && standard.fallDays() == 7.0 && standard.returnDays() == 7.0,
                 "the mod's own rules: leaves fall over 7 days and come back over 7");
         check(standard.kinds().size() == 3
-                        && new LeafSchedule(0, TreeOrder.OUTSIDE_IN).equals(standard.kinds().get(ResourceLocation.parse("dynamictrees:birch_leaves")))
+                        && BIRCH.equals(standard.kinds().get(ResourceLocation.parse("dynamictrees:birch_leaves")))
                         && OAK.equals(standard.kinds().get(ResourceLocation.parse("dynamictrees:oak_leaves")))
                         && DARK_OAK.equals(standard.kinds().get(ResourceLocation.parse("dynamictrees:dark_oak_leaves"))),
                 "oak, birch and dark oak shed: " + standard.kinds());
@@ -422,19 +412,28 @@ public final class LeafCalendarGameTests {
         }
         // The lines of the settings file.
         List<String> lines = SeasonSettings.defaultKindLines();
-        check(lines.size() == 3 && lines.contains("dynamictrees:oak_leaves, 1, outside_in") && lines.contains("dynamictrees:birch_leaves, 0, outside_in"),
+        check(lines.size() == 3 && lines.contains("dynamictrees:oak_leaves, 1") && lines.contains("dynamictrees:birch_leaves, 0"),
                 "the kinds as lines: " + lines);
         check(SeasonSettings.parseKinds(lines).equals(standard.kinds()), "lines read back give the same kinds");
-        check(SeasonSettings.isKindLine("some_mod:maple_leaves") && SeasonSettings.isKindLine(" a:b , 2.5 , INSIDE_OUT "), "day and order may be left out, spaces and capitals do not matter");
+        check(SeasonSettings.isKindLine("some_mod:maple_leaves") && SeasonSettings.isKindLine(" a:b , 2.5 "), "the day may be left out, spaces do not matter");
         Map.Entry<ResourceLocation, LeafSchedule> maple = SeasonSettings.parseKind("some_mod:maple_leaves,2.5");
-        check(maple != null && maple.getKey().toString().equals("some_mod:maple_leaves") && maple.getValue().startDay() == 2.5
-                && maple.getValue().order() == TreeOrder.OUTSIDE_IN, "a line with a part of a day");
-        check(SeasonSettings.formatKind(maple.getKey(), maple.getValue()).equals("some_mod:maple_leaves, 2.5, outside_in"), "and written back");
+        check(maple != null && maple.getKey().toString().equals("some_mod:maple_leaves") && maple.getValue().startDay() == 2.5,
+                "a line with a part of a day");
+        check(SeasonSettings.formatKind(maple.getKey(), maple.getValue()).equals("some_mod:maple_leaves, 2.5"), "and written back");
+        // A settings file from before 0.8.0 named an order as a third part. It is still read, and the order left out.
+        for (String old : List.of("dynamictrees:oak_leaves, 1, outside_in", " a:b , 2.5 , INSIDE_OUT ", "a:b, 0, Inside_Out")) {
+            Map.Entry<ResourceLocation, LeafSchedule> read = SeasonSettings.parseKind(old);
+            check(SeasonSettings.isKindLine(old) && read != null && read.getValue().equals(new LeafSchedule(Double.parseDouble(old.split(",")[1].trim()))),
+                    "a line of a settings file from before 0.8.0 is still read, without its order: " + old);
+        }
+        check(SeasonSettings.parseKinds(List.of("dynamictrees:oak_leaves, 1, outside_in", "dynamictrees:birch_leaves, 0, outside_in",
+                        "dynamictrees:dark_oak_leaves, 2, outside_in")).equals(standard.kinds()),
+                "the list of kinds of a settings file from before 0.8.0 gives the mod's own kinds");
         for (Object bad : new Object[] {"", " ", "Not An Id", "a:b, x", "a:b, -1", "a:b, 61", "a:b, 1, sideways", "a:b, 1, outside_in, more", 5, null}) {
             check(!SeasonSettings.isKindLine(bad), "not a line of the list of kinds: " + bad);
         }
         Map<ResourceLocation, LeafSchedule> twice = SeasonSettings.parseKinds(List.of("a:b, 1", "nonsense here", "a:b, 3, inside_out"));
-        check(twice.size() == 1 && twice.get(ResourceLocation.parse("a:b")).equals(new LeafSchedule(3, TreeOrder.INSIDE_OUT)),
+        check(twice.size() == 1 && twice.get(ResourceLocation.parse("a:b")).equals(new LeafSchedule(3)),
                 "a block named twice keeps its last line, a bad line is left out: " + twice);
         check(standard.withEnabled(false).withEnabled(true).equals(standard) && standard.withKinds(Map.of()).kinds().isEmpty()
                 && standard.withStepsPerDay(8).stepsPerDay() == 8 && standard.withDays(3, 5, 2).returnDays() == 5.0, "changed copies");
@@ -452,8 +451,8 @@ public final class LeafCalendarGameTests {
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void rulesTravelUnchanged(GameTestHelper helper) {
         SeasonSettings odd = new SeasonSettings(false, 3.5, 11.25, 2.75, 0.5, 0.125, 77, 9, 0.33, 0.91, 6,
-                Map.of(ResourceLocation.parse("some_mod:maple_leaves"), new LeafSchedule(2.5, TreeOrder.INSIDE_OUT),
-                        ResourceLocation.parse("dynamictrees:oak_leaves"), new LeafSchedule(0, TreeOrder.OUTSIDE_IN)));
+                Map.of(ResourceLocation.parse("some_mod:maple_leaves"), new LeafSchedule(2.5),
+                        ResourceLocation.parse("dynamictrees:oak_leaves"), new LeafSchedule(0)));
         for (SeasonSettings settings : new SeasonSettings[] {SeasonSettings.DEFAULT, odd, SeasonSettings.DEFAULT.withKinds(Map.of())}) {
             ByteBuf buffer = Unpooled.buffer();
             LeafCalendarPayload.STREAM_CODEC.encode(buffer, new LeafCalendarPayload(settings));
@@ -811,6 +810,62 @@ public final class LeafCalendarGameTests {
     // The pictures
     // ------------------------------------------------------------------
 
+    /**
+     * The basic thinning the pictures are built on ({@link io.github.superveryfastcar.dynamicleaves.shape.LeafThinning},
+     * which came from Seasons in 0.8.0): its order spreads the leaf pixels
+     * evenly, every stage takes away the same share of them and nothing
+     * else, a fallen pixel keeps its color, and the last stage has no
+     * leaves left. The test Seasons had for it, without the flat twigs.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_calendar")
+    public static void basicThinningKeepsItsShare(GameTestHelper helper) {
+        // A leaf texture: two thirds leaves, the rest see-through.
+        int size = 16;
+        int[] texture = new int[size * size];
+        for (int i = 0; i < texture.length; i++) {
+            int grey = 90 + i % 70;
+            texture[i] = (i * 7 + i / size) % 3 == 0 ? 0x00203040 : 0xFF000000 | grey << 16 | grey << 8 | grey;
+        }
+        int leaves = opaqueCount(texture);
+        float[] order = io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.fallOrder(texture, size, 42L);
+        int firstHalf = 0;
+        for (int i = 0; i < order.length; i++) {
+            check(Float.isNaN(order[i]) == (texture[i] >>> 24 == 0), "only leaf pixels have a place in the order, at " + i);
+            if (!Float.isNaN(order[i]) && order[i] < 0.5F) {
+                firstHalf++;
+            }
+        }
+        check(Math.abs(firstHalf - leaves / 2.0) <= 1, "half the leaf pixels fall in the first half: " + firstHalf + " of " + leaves);
+        check(java.util.Arrays.equals(order, io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.fallOrder(texture, size, 42L)),
+                "the same texture and seed give the same order");
+        check(!java.util.Arrays.equals(order, io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.fallOrder(texture, size, 43L)),
+                "another seed another order");
+        int stages = 6;
+        int before = leaves;
+        for (int stage = 0; stage <= stages; stage++) {
+            int[] thinned = io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.stage(texture, order, stage, stages);
+            int now = opaqueCount(thinned);
+            check(stage == 0 ? now == leaves : now < before, "stage " + stage + " has fewer leaf pixels (" + now + " after " + before + ")");
+            check(Math.abs(now - leaves * (1.0 - stage / (double) stages)) <= 1, "stage " + stage + " keeps its share of the leaves: " + now);
+            for (int i = 0; i < texture.length; i++) {
+                check((thinned[i] & 0xFFFFFF) == (texture[i] & 0xFFFFFF), "a fallen pixel keeps its color (for fast leaves)");
+                check(thinned[i] == texture[i] || thinned[i] >>> 24 == 0, "a pixel stays as it was or falls, nothing else");
+            }
+            before = now;
+        }
+        check(before == 0, "no leaves left at the last stage");
+        helper.succeed();
+    }
+
+    /** How many pixels of a picture are not fully see-through. */
+    private static int opaqueCount(int[] pixels) {
+        int count = 0;
+        for (int pixel : pixels) {
+            count += pixel >>> 24 != 0 ? 1 : 0;
+        }
+        return count;
+    }
+
     /** The leaf pictures of the year lose and gain leaves step by step, and never the other way around. */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void picturesThinStepByStep(GameTestHelper helper) {
@@ -887,7 +942,7 @@ public final class LeafCalendarGameTests {
                 check(keptIn > keptOut + 0.15F, String.format(Locale.ROOT, "%s keeps the leaves in its heart longer than the outer ones: %.2f of the inner, %.2f of the outer",
                         LeafPicture.byNumber(number), keptIn, keptOut));
             }
-            // Without the weight, the order is Seasons' own; with all of it, no leaf of the heart goes before one outside it.
+            // Without the weight, the order is the basic thinning's; with all of it, no leaf of the heart goes before one outside it.
             float[] plain = LeafPictures.fallOrder(texture, size, 11L);
             check(LeafPictures.edgeOrder(plain, size, 0.0F, shares.heart()) == plain, "with no weight on the place the order is left as it is");
             float[] strict = LeafPictures.edgeOrder(plain, size, 1.0F, shares.heart());

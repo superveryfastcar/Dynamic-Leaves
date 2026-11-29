@@ -9,8 +9,9 @@ import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.season.LeafCalendar;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
+import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
-import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -54,7 +55,9 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  *
  * <h2>What "in step" means</h2>
  * {@link SpotRule} says for every leaf spot and every moment which of its
- * two blocks it holds. The walker looks at chunks and makes the blocks
+ * two blocks it holds, by the year of the spot's own place
+ * ({@link LeafClock#moment}): a taiga's crowns go bare before those of the
+ * plains next to it. The walker looks at chunks and makes the blocks
  * agree with the rule. It remembers nothing about what it did: a spot
  * that is wrong, for whatever reason, is put right the next time its
  * chunk is looked at.
@@ -62,10 +65,12 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * <h2>When it looks</h2>
  * <ul>
  *   <li><b>At every step of the leaf calendar</b> (a few times a day) at
- *       every chunk in reach, the ones nearest to the players first. In
- *       summer and in winter the rule does not change from step to step,
- *       but Dynamic Trees may have put leaf blocks into a bare crown (a
- *       sapling that became a tree), and those are found then.</li>
+ *       every chunk in reach, the ones nearest to the players first, and
+ *       whenever the leaf years change (new rules, or new years of the
+ *       places from Seasons). While a place is in full leaf or bare the
+ *       rule does not change there from step to step, but Dynamic Trees
+ *       may have put leaf blocks into a bare crown (a sapling that became
+ *       a tree), and those are found then.</li>
  *   <li><b>When a chunk comes into reach</b>: one that was just made, or
  *       that nobody had been near for a while.</li>
  *   <li><b>In the tick after a bare block noticed a wrong leaf block next
@@ -83,15 +88,18 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * A chunk is made of sections of 16 by 16 by 16 blocks, and each section
  * keeps a short list of the kinds of blocks in it. A section whose list
  * names nothing that could be wrong is skipped by that list alone: one
- * without leaves, a summer forest full of leaf blocks, a section where
- * there is no winter. That takes a few millionths of a second per chunk.
+ * without leaves, a forest full of leaf blocks whose places are all in
+ * full leaf, a section where there is no winter. A section also keeps a
+ * short list of the biomes in it, and that tells where its places stand
+ * in their years. That takes a few millionths of a second per chunk.
  *
  * <p>The list may still name a kind of block that has since left the
  * section: after the leaves of a forest were swapped, every list there
  * names both the leaf block and the bare block until the chunk is next
  * read from disk. So where the list alone says "maybe", and only one kind
- * of block could be wrong (in summer the bare blocks, in winter the leaf
- * blocks), the section's blocks are counted by kind ({@link #count}).
+ * of block could be wrong (where all its places are in full leaf the bare
+ * blocks, where they are all bare the leaf blocks), the section's blocks
+ * are counted by kind ({@link #count}).
  * That takes a few hundredths of a thousandth of a second. Only a section
  * that does hold a wrong block, and every section with leaves while the
  * leaves fall or come back, is looked at block by block, which takes
@@ -134,8 +142,6 @@ public final class LeafWalker {
     private static final Direction[] DIRECTIONS = Direction.values();
 
     private static final Predicate<BlockState> IS_BARE = state -> state.getBlock() instanceof BareLeavesBlock;
-    private static final Predicate<Holder<Biome>> HAS_WINTER = biome -> SeasonsApi.hasWinter(biome.value());
-    private static final Predicate<Holder<Biome>> HAS_NO_WINTER = biome -> !SeasonsApi.hasWinter(biome.value());
 
     /** The walkers of the worlds that are running. */
     private static final Map<ServerLevel, LeafWalker> WALKERS = new IdentityHashMap<>();
@@ -195,10 +201,22 @@ public final class LeafWalker {
         return state.getBlock() instanceof BareLeavesBlock && (now == null || now.schedule(state.getBlock()) == null);
     };
 
-    /** Where a section stands: all of it has a winter, none of it, or some of it. */
-    private static final int WINTER_ALL = 0;
-    private static final int WINTER_NONE = 1;
-    private static final int WINTER_MIXED = 2;
+    /** Says of a biome whether its leaf spots may want anything but full leaf by the clock in use: it has a winter and is not in full leaf. */
+    private final Predicate<Holder<Biome>> notLeafy = biome -> {
+        LeafMoment moment = clock.moment(biome.value());
+        return moment != null && !moment.full();
+    };
+
+    /** Says of a biome whether its leaf spots may want anything but the bare block by the clock in use. */
+    private final Predicate<Holder<Biome>> notBare = biome -> {
+        LeafMoment moment = clock.moment(biome.value());
+        return moment == null || !moment.bare();
+    };
+
+    /** Where the places of a section stand: all in full leaf (or without a winter), all bare, or otherwise. */
+    private static final int ALL_LEAFY = 0;
+    private static final int ALL_BARE = 1;
+    private static final int MIXED = 2;
 
     /** Position holders, to make no garbage. */
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -369,18 +387,20 @@ public final class LeafWalker {
         boolean enabled = bareBlocksNow();
         // The cheap questions first; the biome is only read if the answer hangs on it.
         boolean bare = enabled && !clock.allFull() && clock.schedule(block) != null
-                && SpotRule.bare(clock, true, block, winterAt(level, pos), pos.getX(), pos.getY(), pos.getZ(),
+                && SpotRule.bare(clock, true, block, momentAt(level, pos, clock), pos.getX(), pos.getY(), pos.getZ(),
                         state.getValue(LeavesBlock.DISTANCE));
         return bare == (block instanceof BareLeavesBlock) ? state : Twins.swap(state, twin);
     }
 
     /**
-     * Whether a spot stands where there is a winter. The biome is read as
-     * the game stores it, in cubes of 4 by 4 by 4 blocks, exactly as the
-     * leaf models of the players' games read it.
+     * Where the place of a spot stands in its year: the moment of its
+     * biome, or null where there is no winter. The biome is read as the
+     * game stores it, in cubes of 4 by 4 by 4 blocks, exactly as the leaf
+     * models of the players' games read it.
      */
-    private static boolean winterAt(ServerLevel level, BlockPos pos) {
-        return SeasonsApi.hasWinter(level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value());
+    @Nullable
+    private static LeafMoment momentAt(ServerLevel level, BlockPos pos, LeafClock clock) {
+        return clock.moment(level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value());
     }
 
     /**
@@ -421,7 +441,7 @@ public final class LeafWalker {
         WalkSettings limits = inForce();
         LeafClock now = clockNow();
         clock = now;
-        // A new step of the calendar, new rules or new settings: every chunk in reach gets a look.
+        // A new step of the calendar, new rules, new years of the places or new settings: every chunk in reach gets a look.
         if (now != walkedFor || !limits.equals(walkedWith)) {
             walkedFor = now;
             walkedWith = limits;
@@ -491,7 +511,11 @@ public final class LeafWalker {
         nanos += System.nanoTime() - started;
     }
 
-    /** The leaf calendar at this moment: the one in use if it still holds, else a new one. */
+    /**
+     * The leaf calendar at this moment: the one in use if it still holds,
+     * else a new one. A new clock comes with a new step, and with new
+     * leaf years (new rules, or new years of the places from Seasons).
+     */
     private LeafClock clockNow() {
         LeafClock fixed = fixedClock;
         if (fixed != null) {
@@ -502,10 +526,11 @@ public final class LeafWalker {
         CalendarRules calendarRules = calendar.rules();
         long step = LeafClock.stepOf(rules, calendar.date().dayOfYear(), calendar.tickOfDay());
         LeafClock before = clock;
-        if (before != null && before.step() == step && before.settings().equals(rules) && before.rules().equals(calendarRules)) {
+        LeafYears years = LeafYears.forLevel(level, rules, calendarRules, before == null ? null : before.years());
+        if (before != null && before.step() == step && before.years() == years) {
             return before;
         }
-        return LeafClock.of(rules, calendarRules, step);
+        return LeafClock.of(years, step);
     }
 
     /** Puts every chunk in reach into the queue, the ones nearest to a player first. */
@@ -578,12 +603,12 @@ public final class LeafWalker {
             if (section.hasOnlyAir()) {
                 continue;
             }
-            int winter = look(section, now, shedding);
-            if (winter < 0) {
+            int places = look(section, now, shedding);
+            if (places < 0) {
                 continue;
             }
             sectionsSearched++;
-            boolean finished = search(chunk, holder, section, chunk.getSectionYFromSectionIndex(index) << 4, now, shedding, winter);
+            boolean finished = search(chunk, holder, section, chunk.getSectionYFromSectionIndex(index) << 4, now, shedding, places);
             if (!finished || System.nanoTime() >= deadline) {
                 // Out of swaps: this section again. Out of time: on with the next one.
                 resumeChunk = pos;
@@ -599,37 +624,36 @@ public final class LeafWalker {
      * need be from a count of its blocks, whether any block in it can be
      * wrong.
      *
-     * @return -1 if all are right for sure; else where the section stands
-     *         ({@link #WINTER_ALL}, {@link #WINTER_NONE} or
-     *         {@link #WINTER_MIXED}), and the blocks must be looked at
+     * @return -1 if all are right for sure; else where the section's
+     *         places stand ({@link #ALL_LEAFY}, {@link #ALL_BARE} or
+     *         {@link #MIXED}), and the blocks must be looked at
      */
     private int look(LevelChunkSection section, @Nullable LeafClock now, boolean shedding) {
         boolean bare = section.maybeHas(IS_BARE);
         if (!shedding) {
             // Nothing sheds: every bare block must become a leaf again.
-            return bare && count(section) && countedBare > 0 ? WINTER_NONE : -1;
+            return bare && count(section) && countedBare > 0 ? ALL_LEAFY : -1;
         }
         boolean leaves = section.maybeHas(shedsLeaf);
         if (!bare && !leaves) {
             return -1;
         }
+        // The list of biomes may name a biome that has left the section,
+        // never the other way round: "none of them" is certain.
         PalettedContainerRO<Holder<Biome>> biomes = section.getBiomes();
-        boolean someWinter = biomes.maybeHas(HAS_WINTER);
-        boolean someNone = biomes.maybeHas(HAS_NO_WINTER);
-        int winter = !someWinter ? WINTER_NONE : !someNone ? WINTER_ALL : WINTER_MIXED;
-        if (winter == WINTER_NONE) {
-            // No winter here: leaves stay, bare blocks have no business.
-            return bare && count(section) && countedBare > 0 ? winter : -1;
+        if (!biomes.maybeHas(notLeafy)) {
+            // Every place here is in full leaf or has no winter: leaves stay, bare blocks have no business.
+            return bare && count(section) && countedBare > 0 ? ALL_LEAFY : -1;
         }
-        if (winter == WINTER_ALL && now.allBare()) {
-            // Deep winter: wrong are only leaves of a kind that sheds, and bare blocks of a kind that does not.
+        if (!biomes.maybeHas(notBare)) {
+            // Deep winter in every place here: wrong are only leaves of a kind that sheds, and bare blocks of a kind that does not.
             if (!leaves && !section.maybeHas(strayBare)) {
                 return -1;
             }
             count(section);
-            return countedLeaves > 0 || countedStray > 0 ? winter : -1;
+            return countedLeaves > 0 || countedStray > 0 ? ALL_BARE : -1;
         }
-        return winter;
+        return MIXED;
     }
 
     /**
@@ -658,10 +682,13 @@ public final class LeafWalker {
      *         end
      */
     private boolean search(LevelChunk chunk, @Nullable ChunkHolder holder, LevelChunkSection section, int baseY,
-                           @Nullable LeafClock now, boolean shedding, int winter) {
+                           @Nullable LeafClock now, boolean shedding, int places) {
         Reference2ReferenceOpenHashMap<Block, Block> pairs = Twins.pairs();
         int baseX = chunk.getPos().getMinBlockX();
         int baseZ = chunk.getPos().getMinBlockZ();
+        // The moment of the last biome read: neighbouring leaf blocks mostly share a biome.
+        Biome lastBiome = null;
+        LeafMoment lastMoment = null;
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
@@ -675,9 +702,18 @@ public final class LeafWalker {
                         continue;
                     }
                     boolean isBare = block instanceof BareLeavesBlock;
-                    boolean winterHere = winter == WINTER_ALL
-                            || winter == WINTER_MIXED && SeasonsApi.hasWinter(section.getNoiseBiome(x >> 2, y >> 2, z >> 2).value());
-                    boolean wantBare = shedding && SpotRule.bare(now, true, block, winterHere, baseX + x, baseY + y, baseZ + z,
+                    LeafMoment moment = null;
+                    if (places == ALL_BARE) {
+                        moment = LeafMoment.BARE;
+                    } else if (places == MIXED) {
+                        Biome biome = section.getNoiseBiome(x >> 2, y >> 2, z >> 2).value();
+                        if (biome != lastBiome) {
+                            lastBiome = biome;
+                            lastMoment = now.moment(biome);
+                        }
+                        moment = lastMoment;
+                    }
+                    boolean wantBare = shedding && SpotRule.bare(now, true, block, moment, baseX + x, baseY + y, baseZ + z,
                             state.getValue(LeavesBlock.DISTANCE));
                     if (wantBare == isBare) {
                         continue;

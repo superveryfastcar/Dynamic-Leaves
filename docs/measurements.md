@@ -184,6 +184,9 @@ leaves cost about as much as light rain.
 
 ## The trees with limbs in layers (0.6.0)
 
+The limbs in layers were taken out in 0.8.0; these numbers stay as the
+record of what 0.6.0 measured.
+
 The owner asked for the fullness of Dynamic Trees' own crowns. So the
 shapes are held against Dynamic Trees' stored shapes, tree size by tree
 size (the "radius" is the room Dynamic Trees gives a tree, 2 to 8).

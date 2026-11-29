@@ -5,6 +5,7 @@ import com.dtteam.dynamictrees.tree.TreeHelper;
 import com.dtteam.dynamictrees.tree.species.Species;
 import com.dtteam.dynamictrees.worldgen.JoCode;
 import com.mojang.blaze3d.platform.NativeImage;
+import io.github.superveryfastcar.calendar.api.Calendar;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
@@ -15,7 +16,9 @@ import io.github.superveryfastcar.dynamicleaves.client.model.LeafModels;
 import io.github.superveryfastcar.dynamicleaves.client.sprite.LeafPartsSource;
 import io.github.superveryfastcar.dynamicleaves.season.LeafCalendar;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
+import io.github.superveryfastcar.dynamicleaves.season.LeafYear;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
@@ -42,8 +45,10 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
@@ -51,6 +56,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -158,17 +164,32 @@ public final class DevSelfTest {
             new View("under", "3.5 -60 -9.5 144 -52"),
             new View("kinds", "56.5 -54 14.5 180 -8"));
 
-    /** What the leaf calendar does on the date of a look. */
+    /**
+     * What the leaf calendar does on the date of a look, in the place of
+     * the scene. The flat world is all plains, whose own year Seasons
+     * makes the calendar's (14 days of each season), so these follow the
+     * calendar's dates.
+     */
     private enum Time {
         /** Between the two changes: every tree in full leaf. */
-        FULL,
+        FULL(LeafMoment.Phase.FULL),
         /** The last days of autumn: leaves fall. */
-        FALL,
+        FALL(LeafMoment.Phase.FALL),
         /** Winter: every tree that sheds is bare. */
-        BARE,
+        BARE(LeafMoment.Phase.BARE),
         /** The first days of spring: leaves come back. */
-        RETURN
+        RETURN(LeafMoment.Phase.RETURN);
+
+        /** Where the place of the scene stands in its leaf year on such a date. */
+        final LeafMoment.Phase phase;
+
+        Time(LeafMoment.Phase phase) {
+            this.phase = phase;
+        }
     }
+
+    /** A spot in the middle of the big oak's crown, to read the biome of the scene at. */
+    private static final BlockPos OAK_MIDDLE = new BlockPos(0, -48, -13);
 
     /**
      * One look to check and photograph.
@@ -306,6 +327,8 @@ public final class DevSelfTest {
     private static int quiet;
     private static long redrawStart;
     private static String lastDate = "";
+    /** What the leaf calendar does on {@link #lastDate}; the scene starts in summer. */
+    private static Time lastTime = Time.FULL;
 
     /** The "ground" picture of the plain look, kept to compare the shapes with. */
     @Nullable
@@ -386,6 +409,7 @@ public final class DevSelfTest {
         if (ticksInWorld == SETTLE_TICKS) {
             checkSetUp(minecraft);
         }
+        followLeafCount(minecraft);
         if (--wait > 0) {
             return;
         }
@@ -402,7 +426,11 @@ public final class DevSelfTest {
                 // walker do for this look, the date's own swaps included.
                 // The date is set below and the server works on it while
                 // this look waits, so the count has to start before that.
+                // (After a day of the fall, the falling leaves are counted
+                // again from when the player's game has the new date: see
+                // followLeafCount.)
                 leavesBefore = FallingLeaves.made();
+                leavesOfDayBefore = 0;
                 walkedBefore = walkerCounters(server);
                 if (current.gentle()) {
                     // Counted from before the date changes: what is built from here on, nobody asked for.
@@ -414,6 +442,12 @@ public final class DevSelfTest {
                     lastDate = current.date();
                     run(server, "calendar set " + current.date(), "time set 6000", "kill @e[type=minecraft:bee]");
                     wait = current.gentle() ? 80 + GENTLE_REDRAW_TICKS : 80;
+                    if (lastTime == Time.FALL) {
+                        // Asked after the commands, which the server runs first.
+                        dateComing = server.submit(() -> Calendar.of(server).date().epochDay()).join();
+                        dateSettling = 2;
+                    }
+                    lastTime = current.time();
                 }
                 phase = 1;
             }
@@ -573,6 +607,22 @@ public final class DevSelfTest {
     private static final int PENDING = LeafWalker.COUNTERS;
 
     /**
+     * What the server's leaf walker has for a biome: its leaf year (or
+     * "none") and where it stands now. Asked on the server thread; the
+     * caller waits for the answer. The biome is named by its key, because
+     * the player's game and the server each hold their own copy of it.
+     */
+    private static String[] server(IntegratedServer server, ResourceKey<Biome> key) {
+        return server.submit(() -> {
+            ServerLevel level = server.overworld();
+            Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).getOrThrow(key);
+            LeafClock clock = LeafWalker.of(level).clock();
+            LeafYear year = clock.years().of(biome);
+            return new String[] {year == null ? "none" : year.toString(), String.valueOf(clock.moment(biome))};
+        }).join();
+    }
+
+    /**
      * Holds what the player's game has at some spots against what the
      * server has there. Asked on the server thread; the caller waits for
      * the answer.
@@ -674,17 +724,14 @@ public final class DevSelfTest {
         }
         int leaves = 0;
         boolean ours = true;
-        boolean onSeasons = false;
         for (BlockPos pos : BlockPos.betweenClosed(OAK_FROM, OAK_TO)) {
             if (minecraft.level.getBlockState(pos).getBlock() instanceof DynamicLeavesBlock) {
                 leaves++;
                 ours &= LeafModels.drawsAt(minecraft.level, pos);
-                onSeasons |= LeafModels.onSeasonsModelAt(minecraft.level, pos);
             }
         }
         expect("the big oak stands (" + leaves + " leaf blocks)", leaves > 300);
         expect("every leaf block of the big oak is drawn by a leaf model of Dynamic Leaves", ours);
-        expect("Seasons' own bare-tree look is out of the way for them", !onSeasons);
         // The bare blocks: every state of every one is drawn by the model of its leaf.
         int bareStates = 0;
         int bareOurs = 0;
@@ -703,6 +750,56 @@ public final class DevSelfTest {
 
     /** How many leaves had been made when the look being worked on started. */
     private static long leavesBefore;
+
+    /**
+     * How many leaves came down for the look being worked on before the
+     * player's game had its date, when the day before was a day of the
+     * fall (see {@link #followLeafCount}).
+     */
+    private static long leavesOfDayBefore;
+
+    /**
+     * The date a look set after a day of the fall (its epoch day), while
+     * the count of its falling leaves waits for the player's game to have
+     * it; -1 when nothing waits.
+     */
+    private static long dateComing = -1;
+
+    /** Ticks still to wait, once the player's game shows {@link #dateComing}, before the count starts again. */
+    private static int dateSettling;
+
+    /**
+     * After a day of the fall, starts the count of the falling leaves of
+     * the new look again once the player's game has the new date.
+     *
+     * <p>The date is set on the server, and the player's game learns it a
+     * few ticks later. Under software drawing, where one picture takes
+     * long, several ticks can run before the game reads what the server
+     * sent. Until then leaves still come down by the day before, and in
+     * the step to the new date the spots that go bare let their last
+     * leaves go at once ({@link LeafBursts}). On the first day of winter
+     * those are the last leaves of autumn, not leaves that fall in winter,
+     * so they are kept apart ({@link #leavesOfDayBefore}, logged and
+     * counted with the leaves of the fall) and the count of the look starts
+     * again one tick after the player's game first shows the new date. The
+     * step is taken at the start of a tick ({@link ClientLeafClock}), so by
+     * then its leaves are out of the count.</p>
+     *
+     * <p>After any other day the count stays as it was started: no leaf
+     * may come down before the new date either.</p>
+     */
+    private static void followLeafCount(Minecraft minecraft) {
+        if (dateComing < 0 || minecraft.level == null) {
+            return;
+        }
+        if (Calendar.of(minecraft.level).date().epochDay() != dateComing || --dateSettling > 0) {
+            return;
+        }
+        long made = FallingLeaves.made();
+        leavesOfDayBefore = made - leavesBefore;
+        leavesBefore = made;
+        dateComing = -1;
+    }
 
     /** The walker's counters when the look being worked on started. */
     private static long[] walkedBefore = new long[LeafWalker.COUNTERS + 1];
@@ -733,10 +830,20 @@ public final class DevSelfTest {
         boolean plain = current.settings().shape() == LeafShape.PLAIN;
         Time time = current.time();
 
-        // The leaf clock of the player's game knows what time of year it is.
+        // The leaf clock of the player's game knows where the scene's place stands in its own year.
         LeafClock clock = ClientLeafClock.clock();
-        expect(name + ": the leaf clock is at the right time of year (" + clock + ")", clock != null
-                && clock.allFull() == (time == Time.FULL) && clock.allBare() == (time == Time.BARE));
+        Holder<Biome> sceneBiome = level.getNoiseBiome(OAK_MIDDLE.getX() >> 2, OAK_MIDDLE.getY() >> 2, OAK_MIDDLE.getZ() >> 2);
+        Biome biome = sceneBiome.value();
+        LeafMoment here = clock == null ? null : clock.moment(biome);
+        expect(name + ": the leaf clock has the scene's place (" + sceneBiome.getRegisteredName() + ") at the right part of its year ("
+                + clock + ", " + here + ")", here != null && here.phase() == time.phase);
+        // The server reads the same years of the places as the player's game, so both see the scene the same.
+        String[] serverSide = server(minecraft.getSingleplayerServer(), sceneBiome.unwrapKey().orElseThrow());
+        String clientYear = clock == null || clock.years().of(biome) == null ? "none" : clock.years().of(biome).toString();
+        expect(name + ": the player's game and the server have the same leaf year for the scene's place (" + clientYear + ")",
+                clock != null && !clock.years().byCalendar() && clientYear.equals(serverSide[0]));
+        expect(name + ": the player's game and the server have the scene's place at the same moment (" + here + ")",
+                String.valueOf(here).equals(serverSide[1]));
 
         // What the chunk builder was handed, over everything it built.
         long[] counted = LeafModels.counters();
@@ -837,16 +944,19 @@ public final class DevSelfTest {
         for (int i = 0; i < step.length; i++) {
             step[i] = walked[i] - walkedBefore[i];
         }
-        log(String.format(Locale.ROOT, "%s: %d leaves came down for this look, %d on their way; the walker swapped %d and %d, "
+        log(String.format(Locale.ROOT, "%s: %d leaves came down for this look (and %d before the player's game had its date, "
+                        + "by the day of the fall before), %d on their way; the walker swapped %d and %d, "
                         + "looked at %d chunks in %d rounds, counted %d sections, searched %d, in %.1f ms"
                         + " (%.2f ms per round), %d lots of snow moved down, %d fruit dropped",
-                name, leaves, aliveNow, step[LeafWalker.TO_BARE], step[LeafWalker.TO_LEAF], step[LeafWalker.CHUNKS_LOOKED],
+                name, leaves, leavesOfDayBefore, aliveNow, step[LeafWalker.TO_BARE], step[LeafWalker.TO_LEAF], step[LeafWalker.CHUNKS_LOOKED],
                 step[LeafWalker.ROUNDS], step[LeafWalker.SECTIONS_COUNTED], step[LeafWalker.SECTIONS_SEARCHED],
                 step[LeafWalker.NANOS] / 1.0e6,
                 step[LeafWalker.ROUNDS] > 0 ? step[LeafWalker.NANOS] / 1.0e6 / step[LeafWalker.ROUNDS] : 0.0,
                 step[LeafWalker.SNOW_LANDED], step[LeafWalker.FRUIT_DROPPED]));
         expect(name + ": no more leaves are on their way than the settings allow (" + aliveNow + ")",
                 aliveNow <= FallingLeaves.settings().most());
+        // What came down by the day of the fall before this look's date belongs to the fall.
+        leavesWhileFalling += leavesOfDayBefore;
         switch (time) {
             // How many leaves one look catches is a matter of luck: they
             // start at the few places the look happens to draw, and on the

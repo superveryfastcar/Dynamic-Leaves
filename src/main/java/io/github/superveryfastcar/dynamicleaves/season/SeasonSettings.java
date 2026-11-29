@@ -18,13 +18,15 @@ import net.minecraft.resources.ResourceLocation;
  * {@code config/dynamicleaves-common.toml}) and sent to every player, so that
  * everyone sees the same tree in the same state.
  *
- * <p>All times are in days of the Calendar mod and may have fractions.</p>
+ * <p>All times are in days of the Calendar mod and may have fractions.
+ * Autumn, winter and spring are each place's own, as Seasons works them
+ * out ({@link LeafYear}).</p>
  *
  * @param enabled     whether trees shed their leaves at all
- * @param fallDays    over how many days, the last of autumn, the leaves
- *                    fall. Never more than autumn is long.
- * @param returnDays  over how many days, the first of spring, the leaves
- *                    come back. Never more than spring is long.
+ * @param fallDays    over how many days, the last of a place's autumn, the
+ *                    leaves fall. Never more than that autumn is long.
+ * @param returnDays  over how many days, the first of a place's spring, the
+ *                    leaves come back. Never more than that spring is long.
  * @param treeDays    how many days one single tree takes for it
  * @param budDays     for how many of a tree's days in spring it shows only
  *                    buds, before the first leaves
@@ -39,8 +41,8 @@ import net.minecraft.resources.ResourceLocation;
  *                    crown changes spot by spot. 1: all spots of a tree
  *                    change together.
  * @param depthWeight how strictly the spots of a tree go in order of their
- *                    place in the crown ({@link TreeOrder}): 1 strictly, 0
- *                    at random
+ *                    place in the crown (in autumn the far edge first, in
+ *                    spring the twigs first): 1 strictly, 0 at random
  * @param deepest     the supply number Dynamic Trees gives a leaf block
  *                    right at its twig. Leaf blocks with this number or
  *                    more count as right at the twig, those with 1 as the
@@ -147,19 +149,22 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
         return lines;
     }
 
-    /** One kind as a line for the settings file: {@code dynamictrees:oak_leaves, 1, outside_in}. */
+    /** One kind as a line for the settings file: {@code dynamictrees:oak_leaves, 1}. */
     public static String formatKind(ResourceLocation block, LeafSchedule schedule) {
         double start = schedule.startDay();
         String startText = start == Math.rint(start) ? Long.toString((long) start) : Double.toString(start);
-        return block + ", " + startText + ", " + schedule.order().settingName();
+        return block + ", " + startText;
     }
 
     /**
      * Reads one line of the settings file's list of kinds: the id of a
-     * leaf block, the day it starts on (0 for the earliest kind) and the
-     * order its spots go in ({@code outside_in} or {@code inside_out}),
-     * separated by commas. The day and the order may be left out
-     * ({@code 0} and {@code outside_in}).
+     * leaf block and the day it starts on (0 for the earliest kind),
+     * separated by a comma. The day may be left out ({@code 0}).
+     *
+     * <p>A line of a settings file from before 0.8.0 may name the order its
+     * spots go in as a third part, {@code outside_in} or {@code inside_out}.
+     * It is still read; the order is not used, because the spots of every
+     * kind now go in the one order ({@link LeafSchedule}).</p>
      *
      * @return the block id and its schedule, or null if the line cannot be read
      */
@@ -184,14 +189,16 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
                 return null;
             }
         }
-        TreeOrder order = TreeOrder.OUTSIDE_IN;
-        if (parts.length == 3) {
-            order = TreeOrder.bySettingName(parts[2]);
-            if (order == null) {
-                return null;
-            }
+        if (parts.length == 3 && !isOldOrder(parts[2])) {
+            return null;
         }
-        return Map.entry(block, new LeafSchedule(start, order));
+        return Map.entry(block, new LeafSchedule(start));
+    }
+
+    /** Whether a part of a line names one of the two orders of settings files from before 0.8.0, in any case. */
+    private static boolean isOldOrder(String part) {
+        String name = part.trim();
+        return name.equalsIgnoreCase("outside_in") || name.equalsIgnoreCase("inside_out");
     }
 
     /** Whether a line of the list of kinds can be read. For checking the settings file. */
@@ -222,7 +229,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
     /**
      * How the settings are written to and read from the network: every
      * value in the order of the record, then the kinds as a count and, per
-     * kind, the block id, the start day and the order as one byte.
+     * kind, the block id and the start day.
      */
     public static final StreamCodec<ByteBuf, SeasonSettings> STREAM_CODEC = StreamCodec.of(
             (buffer, s) -> {
@@ -241,7 +248,6 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
                 for (Map.Entry<ResourceLocation, LeafSchedule> kind : s.kinds.entrySet()) {
                     ResourceLocation.STREAM_CODEC.encode(buffer, kind.getKey());
                     buffer.writeDouble(kind.getValue().startDay());
-                    buffer.writeByte(kind.getValue().order().ordinal());
                 }
             },
             buffer -> {
@@ -260,14 +266,10 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
                 if (count < 0 || count > MAX_KINDS) {
                     throw new io.netty.handler.codec.DecoderException("Dynamic Leaves: " + count + " kinds of leaves in the settings");
                 }
-                TreeOrder[] orders = TreeOrder.values();
                 Map<ResourceLocation, LeafSchedule> kinds = new LinkedHashMap<>();
                 for (int i = 0; i < count; i++) {
                     ResourceLocation block = ResourceLocation.STREAM_CODEC.decode(buffer);
-                    double start = buffer.readDouble();
-                    int order = buffer.readUnsignedByte();
-                    // An order this version does not know (from a newer server) is read as the usual one.
-                    kinds.put(block, new LeafSchedule(start, order < orders.length ? orders[order] : TreeOrder.OUTSIDE_IN));
+                    kinds.put(block, new LeafSchedule(buffer.readDouble()));
                 }
                 // The record forces every number into its allowed range.
                 return new SeasonSettings(enabled, fallDays, returnDays, treeDays, budDays, shiftDays, shiftPatch,
@@ -276,9 +278,9 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
 
     private static Map<ResourceLocation, LeafSchedule> defaultKinds() {
         Map<ResourceLocation, LeafSchedule> kinds = new LinkedHashMap<>();
-        kinds.put(ResourceLocation.fromNamespaceAndPath("dynamictrees", "birch_leaves"), new LeafSchedule(0.0, TreeOrder.OUTSIDE_IN));
-        kinds.put(ResourceLocation.fromNamespaceAndPath("dynamictrees", "oak_leaves"), new LeafSchedule(1.0, TreeOrder.OUTSIDE_IN));
-        kinds.put(ResourceLocation.fromNamespaceAndPath("dynamictrees", "dark_oak_leaves"), new LeafSchedule(2.0, TreeOrder.OUTSIDE_IN));
+        kinds.put(ResourceLocation.fromNamespaceAndPath("dynamictrees", "birch_leaves"), new LeafSchedule(0.0));
+        kinds.put(ResourceLocation.fromNamespaceAndPath("dynamictrees", "oak_leaves"), new LeafSchedule(1.0));
+        kinds.put(ResourceLocation.fromNamespaceAndPath("dynamictrees", "dark_oak_leaves"), new LeafSchedule(2.0));
         return kinds;
     }
 

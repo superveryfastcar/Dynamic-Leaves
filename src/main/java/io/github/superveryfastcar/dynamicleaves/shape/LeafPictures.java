@@ -1,6 +1,5 @@
 package io.github.superveryfastcar.dynamicleaves.shape;
 
-import io.github.superveryfastcar.seasons.client.leaves.LeafThinning;
 import java.util.Arrays;
 
 /**
@@ -14,7 +13,7 @@ import java.util.Arrays;
  * <h2>Which leaves go first</h2>
  * Two things decide, mixed by one number ({@link PictureShares#edge}):
  * <ul>
- *   <li>Seasons' own thinning ({@link LeafThinning}): in clumps with
+ *   <li>The basic thinning ({@link LeafThinning}): in clumps with
  *       ragged edges, wherever they happen to lie in the picture.</li>
  *   <li>Where a leaf is in the picture. The picture has a heart: a round
  *       patch in its middle ({@link PictureShares#heart}). The leaves
@@ -41,7 +40,7 @@ import java.util.Arrays;
  */
 public final class LeafPictures {
 
-    /** In how many parts a share is counted when it is handed to Seasons' thinning. */
+    /** In how many parts a share is counted when it is handed to the basic thinning ({@link LeafThinning#stage}). */
     private static final int PARTS = 1000;
 
     private LeafPictures() {
@@ -219,7 +218,7 @@ public final class LeafPictures {
      */
     public static int[] thinned(int[] pixels, float[] order, float gone) {
         int parts = Math.max(0, Math.min(PARTS, Math.round(gone * PARTS)));
-        return parts == 0 ? pixels.clone() : LeafThinning.stage(pixels, order, null, parts, PARTS);
+        return parts == 0 ? pixels.clone() : LeafThinning.stage(pixels, order, parts, PARTS);
     }
 
     /**

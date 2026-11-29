@@ -1,6 +1,7 @@
 package io.github.superveryfastcar.dynamicleaves.shape;
 
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
@@ -16,18 +17,21 @@ import net.minecraft.world.level.block.state.BlockState;
  * leaf calendar: the stage it is at, and the pieces it is drawn from.
  *
  * <p>This is the one place where the calendar ({@link LeafClock}), the
- * biome's winter and the shape rules ({@link ShapeRules}) come together.
+ * biome's own year and the shape rules ({@link ShapeRules}) come together.
  * The leaf model asks it for every leaf block of every chunk it builds;
  * the tests ask it for single blocks.</p>
  *
  * <h2>One per thread</h2>
- * A worker keeps a position holder and a small memory of which places
- * have a winter, so that a question makes no garbage and looks a biome up
- * only once per small cube of blocks. That is why each thread has its own
- * ({@link #forThread}); a worker must not be shared between threads.
+ * A worker keeps a position holder and a small memory of where the places
+ * stand in their years, so that a question makes no garbage and looks a
+ * biome up only once per small cube of blocks. That is why each thread has
+ * its own ({@link #forThread}); a worker must not be shared between
+ * threads.
  *
- * <h2>Where there is a winter</h2>
- * Trees only shed where Seasons says the biome has a winter
+ * <h2>Each place its own year</h2>
+ * Every biome goes by its own leaf year ({@link LeafClock#moment}): a
+ * taiga is bare while plains are still losing their leaves. Trees only
+ * shed where Seasons says the biome has a winter
  * ({@link SeasonsApi#hasWinter}). The biome is read the way the game
  * stores it, in cubes of 4 by 4 by 4 blocks, not the way it blends biomes
  * for colors. A server and a player's game hold the same stored biomes, so
@@ -37,21 +41,22 @@ public final class LeafLook implements Surround.LeafCover {
 
     private static final ThreadLocal<LeafLook> PER_THREAD = ThreadLocal.withInitial(LeafLook::new);
 
-    /** How many places the winter memory holds: one per 4-block cube of a chunk section. */
+    /** How many places the memory of moments holds: one per 4-block cube of a chunk section. */
     private static final int MEMORY = 64;
-
-    private static final byte UNKNOWN = 0;
-    private static final byte NO_WINTER = 1;
-    private static final byte WINTER = 2;
 
     /** For looking at the neighbors. */
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
-    /** The winter memory: which 4-block cube each slot is about, and the answer. */
+    /**
+     * The memory of moments: which 4-block cube each slot is about,
+     * whether the slot holds an answer, and the answer (where the cube's
+     * place stands in its year, or null where there is no winter).
+     */
     private final long[] cubes = new long[MEMORY];
-    private final byte[] winters = new byte[MEMORY];
+    private final boolean[] known = new boolean[MEMORY];
+    private final LeafMoment[] moments = new LeafMoment[MEMORY];
 
-    /** What the winter memory was filled from. It is emptied when either changes. */
+    /** What the memory of moments was filled from. It is emptied when either changes. */
     private WeakReference<LevelReader> rememberedBiomes = new WeakReference<>(null);
     @Nullable
     private LeafClock rememberedClock;
@@ -136,7 +141,7 @@ public final class LeafLook implements Surround.LeafCover {
     /**
      * How much of a neighboring leaf block is there at the moment in
      * question. It hides what lies behind it unless it is of a kind that
-     * sheds, stands where there is a winter and has lost most of its
+     * sheds, stands where its place's year has it lose most of its
      * leaves; and it has nothing to speak of from its last leaves of
      * autumn to its first of spring.
      */
@@ -149,13 +154,17 @@ public final class LeafLook implements Surround.LeafCover {
     /** The stage of a leaf block, between {@link #begin} and {@link #end}. */
     private LeafStage stageOf(BlockState state, int x, int y, int z) {
         LeafSchedule schedule = clock.schedule(state.getBlock());
-        if (schedule == null || !hasWinter(x, y, z)) {
+        if (schedule == null) {
             return LeafStage.FULL;
         }
-        return clock.stage(schedule, x, y, z, Surround.depth(state));
+        LeafMoment moment = momentAt(x, y, z);
+        if (moment == null || moment.full()) {
+            return LeafStage.FULL;
+        }
+        return clock.stage(moment, schedule, x, y, z, Surround.depth(state));
     }
 
-    /** Takes up a question, and empties the winter memory if it is about another world or another moment. */
+    /** Takes up a question, and empties the memory of moments if it is about another world or another moment. */
     private void begin(LeafClock clock, LevelReader biomes) {
         this.clock = clock;
         this.biomes = biomes;
@@ -163,7 +172,8 @@ public final class LeafLook implements Surround.LeafCover {
         // the memory at every step of the calendar also keeps it from going
         // stale when a server changes which biomes have a winter.
         if (rememberedClock != clock || rememberedBiomes.get() != biomes) {
-            java.util.Arrays.fill(winters, UNKNOWN);
+            java.util.Arrays.fill(known, false);
+            java.util.Arrays.fill(moments, null);
             rememberedClock = clock;
             rememberedBiomes = new WeakReference<>(biomes);
         }
@@ -174,20 +184,25 @@ public final class LeafLook implements Surround.LeafCover {
         this.biomes = null;
     }
 
-    /** Whether the place of a block has a winter, between {@link #begin} and {@link #end}. */
-    private boolean hasWinter(int x, int y, int z) {
+    /**
+     * Where the place of a block stands in its year, between
+     * {@link #begin} and {@link #end}: the moment of its biome, or null
+     * where there is no winter.
+     */
+    @Nullable
+    private LeafMoment momentAt(int x, int y, int z) {
         int cubeX = x >> 2;
         int cubeY = y >> 2;
         int cubeZ = z >> 2;
         int slot = (cubeX & 3) | (cubeY & 3) << 2 | (cubeZ & 3) << 4;
         long cube = BlockPos.asLong(cubeX, cubeY, cubeZ);
-        byte known = winters[slot];
-        if (known != UNKNOWN && cubes[slot] == cube) {
-            return known == WINTER;
+        if (known[slot] && cubes[slot] == cube) {
+            return moments[slot];
         }
-        boolean winter = SeasonsApi.hasWinter(biomes.getNoiseBiome(cubeX, cubeY, cubeZ).value());
+        LeafMoment moment = clock.moment(biomes.getNoiseBiome(cubeX, cubeY, cubeZ).value());
         cubes[slot] = cube;
-        winters[slot] = winter ? WINTER : NO_WINTER;
-        return winter;
+        known[slot] = true;
+        moments[slot] = moment;
+        return moment;
     }
 }

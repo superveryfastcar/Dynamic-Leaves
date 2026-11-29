@@ -18,10 +18,11 @@ import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.gametest.DynamicLeavesGameTests.Tree;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
+import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
-import io.github.superveryfastcar.dynamicleaves.season.TreeOrder;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
@@ -48,6 +49,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
@@ -467,7 +469,11 @@ public final class BareBranchGameTests {
     // The rule for one spot
     // ------------------------------------------------------------------
 
-    /** A spot holds the bare block exactly while its stage is one of the four around winter, in a place with a winter. */
+    /**
+     * A spot holds the bare block exactly while its stage is one of the
+     * four around winter, in a place with a winter, by where that place
+     * stands in its own year.
+     */
     @GameTest(template = "empty", batch = "dynamicleaves_bare_rules")
     public static void theRuleForOneSpot(GameTestHelper helper) {
         for (LeafStage stage : LeafStage.values()) {
@@ -482,14 +488,22 @@ public final class BareBranchGameTests {
         LeafClock summer = clockOn(Season.SUMMER, 3);
         LeafClock winter = clockOn(Season.WINTER, 3);
         check(summer.allFull() && winter.allBare(), "summer is all in leaf, winter all bare");
-        check(!SpotRule.bare(null, true, oak, true, 1, 70, 1, 3), "without a calendar every spot holds its leaf");
-        check(!SpotRule.bare(winter, false, oak, true, 1, 70, 1, 3), "switched off, every spot holds its leaf");
-        check(!SpotRule.bare(summer, true, oak, true, 1, 70, 1, 3), "in summer every spot holds its leaf");
-        check(!SpotRule.bare(winter, true, oak, false, 1, 70, 1, 3), "where there is no winter every spot holds its leaf");
-        check(!SpotRule.bare(winter, true, spruce, true, 1, 70, 1, 3), "a kind that keeps its leaves holds its leaf");
-        check(!SpotRule.bare(winter, true, Blocks.STONE, true, 1, 70, 1, 3), "a block that is no leaf is never bare");
-        check(SpotRule.bare(winter, true, oak, true, 1, 70, 1, 3) && SpotRule.bare(winter, true, bareOak, true, 1, 70, 1, 3),
+        LeafMoment inSummer = summer.calendarMoment();
+        LeafMoment inWinter = winter.calendarMoment();
+        check(inSummer.full() && inWinter.bare(), "a place whose seasons are the calendar's is in leaf in summer and bare in winter");
+        check(!SpotRule.bare(null, true, oak, inWinter, 1, 70, 1, 3), "without a calendar every spot holds its leaf");
+        check(!SpotRule.bare(winter, false, oak, inWinter, 1, 70, 1, 3), "switched off, every spot holds its leaf");
+        check(!SpotRule.bare(summer, true, oak, inSummer, 1, 70, 1, 3), "in summer every spot holds its leaf");
+        check(!SpotRule.bare(winter, true, oak, null, 1, 70, 1, 3), "where there is no winter every spot holds its leaf");
+        check(!SpotRule.bare(winter, true, spruce, inWinter, 1, 70, 1, 3), "a kind that keeps its leaves holds its leaf");
+        check(!SpotRule.bare(winter, true, Blocks.STONE, inWinter, 1, 70, 1, 3), "a block that is no leaf is never bare");
+        check(SpotRule.bare(winter, true, oak, inWinter, 1, 70, 1, 3) && SpotRule.bare(winter, true, bareOak, inWinter, 1, 70, 1, 3),
                 "in winter an oak's spot is bare, asked of either block");
+        // What counts is where the spot's own place stands in its year, not the calendar.
+        check(SpotRule.bare(summer, true, oak, LeafMoment.BARE, 1, 70, 1, 3),
+                "in the calendar's summer, a spot whose place is in its own winter is bare");
+        check(!SpotRule.bare(winter, true, oak, LeafMoment.FULL, 1, 70, 1, 3),
+                "in the calendar's winter, a spot whose place is in full leaf holds its leaf");
 
         // Through autumn and spring: the rule is the stage of the spot, and it turns once each way.
         LeafSchedule schedule = winter.schedule(oak);
@@ -505,9 +519,10 @@ public final class BareBranchGameTests {
             boolean before = false;
             for (long step = summerStep; step < summerStep + year; step++) {
                 LeafClock clock = LeafClock.of(RULES, YEAR, step);
-                boolean bare = SpotRule.bare(clock, true, oak, true, x, y, z, depth);
-                check(bare == clock.stage(schedule, x, y, z, depth).bareBlock(), "the rule is the stage of the spot, at step " + step);
-                check(bare == SpotRule.bare(clock, true, bareOak, true, x, y, z, depth), "the same for both blocks, at step " + step);
+                LeafMoment moment = clock.calendarMoment();
+                boolean bare = SpotRule.bare(clock, true, oak, moment, x, y, z, depth);
+                check(bare == clock.stage(moment, schedule, x, y, z, depth).bareBlock(), "the rule is the stage of the spot, at step " + step);
+                check(bare == SpotRule.bare(clock, true, bareOak, moment, x, y, z, depth), "the same for both blocks, at step " + step);
                 turns += bare != before ? 1 : 0;
                 before = bare;
             }
@@ -710,8 +725,8 @@ public final class BareBranchGameTests {
      * that the test does not depend on where in the world the tree stands:
      * the delay of a place and the scatter of a spot
      * ({@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#shiftDays},
-     * {@link io.github.superveryfastcar.dynamicleaves.season.TreeOrder}) make the
-     * exact numbers differ from plot to plot.
+     * {@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#depthWeight})
+     * make the exact numbers differ from plot to plot.
      */
     private static void gradual(Tree tree, int[] spread, int all, String what) {
         check(spread[STEPS] >= 4, "on the " + tree.species + " " + what + " a few at a time, not all at once: "
@@ -933,7 +948,7 @@ public final class BareBranchGameTests {
         BlockState leafState = leaf.defaultBlockState().setValue(LeavesBlock.DISTANCE, 4);
         BlockState bareState = Twins.swap(leafState, bare);
         long winterStep = LeafCalendarGameTests.stepOn(RULES, YEAR, Season.WINTER, 3);
-        SeasonSettings onlyBirch = RULES.withKinds(Map.of(ResourceLocation.parse("dynamictrees:birch_leaves"), new LeafSchedule(0, TreeOrder.INSIDE_OUT)));
+        SeasonSettings onlyBirch = RULES.withKinds(Map.of(ResourceLocation.parse("dynamictrees:birch_leaves"), new LeafSchedule(0)));
         try {
             for (SeasonSettings rules : List.of(onlyBirch, RULES.withKinds(Map.of()), RULES.withEnabled(false))) {
                 level.setBlock(pos, bareState, 2 | 16);
@@ -1060,6 +1075,58 @@ public final class BareBranchGameTests {
             tidy(tree);
         }
         check(SeasonsApi.hasWinter(level.getNoiseBiome(root.getX() >> 2, root.getY() >> 2, root.getZ() >> 2).value()), "the test world has its winter back");
+        helper.succeed();
+    }
+
+    /**
+     * Part of an oak stands where it is winter all year (snowy plains, laid
+     * over the east side of the tree). By the places' own years, in the
+     * calendar's summer that part is bare while the rest, in plains, is in
+     * full leaf; the leaf model reads the places the same way; and when
+     * the plains come back, so do the leaves. Sections that hold both
+     * places are looked at block by block, the others by their lists.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_snowy", skyAccess = true)
+    public static void whereItIsWinterAllYearLeavesStayOff(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafLook look = LeafLook.forThread();
+        LeafYears years = LeafYears.forLevel(level, RULES, YEAR, null);
+        check(!years.byCalendar(), "the server knows the years of the places");
+        LeafClock summerClock = LeafClock.of(years, LeafCalendarGameTests.stepOn(RULES, YEAR, Season.SUMMER, 7));
+        LeafWalker.fixClock(summerClock);
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        BlockPos root = tree.root;
+        String east = (root.getX() + 2) + " " + root.getY() + " " + (root.getZ() - 15) + " " + (root.getX() + 15) + " " + (root.getY() + 40) + " " + (root.getZ() + 15);
+        try {
+            Map<BlockPos, BlockState> summer = settle(tree);
+            walk(level, summer.keySet());
+            check(bareCount(crown(tree).values()) == 0, "in the calendar's summer the oak in plains is in full leaf");
+            fillBiome(level, east, "minecraft:snowy_plains");
+            int gone = walk(level, summer.keySet());
+            int snowy = 0;
+            for (Map.Entry<BlockPos, BlockState> spot : summer.entrySet()) {
+                BlockPos pos = spot.getKey();
+                Biome biome = level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value();
+                LeafMoment moment = summerClock.moment(biome);
+                boolean bareHere = moment != null && moment.bare();
+                snowy += bareHere ? 1 : 0;
+                BlockState now = level.getBlockState(pos);
+                check((now.getBlock() instanceof BareLeavesBlock) == bareHere, "a spot is bare exactly where its place is in its winter, at " + pos);
+                check(now == (bareHere ? Twins.swap(spot.getValue(), Twins.bareOf(spot.getValue().getBlock())) : spot.getValue()),
+                        "with its supply number, at " + pos);
+                check(look.stage(summerClock, level, now, pos.getX(), pos.getY(), pos.getZ()).bareBlock() == bareHere,
+                        "and the leaf model draws it so, at " + pos);
+            }
+            check(snowy >= summer.size() / 6 && snowy <= summer.size() * 5 / 6,
+                    "the snowy plains cover a good part of the crown, not all: " + snowy + " of " + summer.size());
+            check(gone == snowy, "the walker made exactly those bare: " + gone);
+            check(walk(level, summer.keySet()) == 0, "a second look finds nothing more to do");
+            fillBiome(level, east, "minecraft:plains");
+            check(walk(level, summer.keySet()) == snowy && crown(tree).equals(summer), "with the plains back, the leaves come back");
+        } finally {
+            fillBiome(level, east, "minecraft:plains");
+            tidy(tree);
+        }
         helper.succeed();
     }
 

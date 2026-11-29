@@ -1,6 +1,7 @@
 package io.github.superveryfastcar.dynamicleaves.client.fall;
 
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
@@ -37,10 +38,11 @@ import org.joml.Vector3f;
  * <h2>When</h2>
  * The leaves of a tree change in steps, a few per day
  * ({@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#stepsPerDay}).
- * At each step in autumn, {@code client.ClientLeafClock} hands this class
- * the calendar before the step and the one after. Every leaf spot can be
- * asked what it showed before and what it shows now, so nothing has to be
- * remembered from one step to the next and nothing is sent by a server.
+ * At each step while leaves fall somewhere (each place in its own
+ * autumn), {@code client.ClientLeafClock} hands this class the calendar
+ * before the step and the one after. Every leaf spot can be asked what it
+ * showed before and what it shows now, so nothing has to be remembered
+ * from one step to the next and nothing is sent by a server.
  *
  * <h2>Where</h2>
  * Only the leaf spots within the distance of the falling leaves
@@ -52,9 +54,10 @@ import org.joml.Vector3f;
  * list of block kinds and costs next to nothing.
  *
  * <h2>What it costs</h2>
- * Nothing outside autumn, and nothing with {@link FallSettings#burst} at
- * 0. In autumn a look through the pieces around the player a few times a
- * day, spread over a few ticks each time. The leaves themselves are the
+ * Nothing while leaves fall nowhere, and nothing with
+ * {@link FallSettings#burst} at 0. While they fall somewhere, a look
+ * through the pieces around the player a few times a day, spread over a
+ * few ticks each time. The leaves themselves are the
  * same as those of {@link FallingLeaves} and share their limit
  * ({@link FallSettings#most}), so a whole forest that changes at once
  * still never holds more leaves than the player allows.
@@ -163,10 +166,12 @@ public final class LeafBursts {
         if (was == null || now == null || !settings.enabled() || settings.burst() <= 0 || settings.most() <= 0) {
             return;
         }
-        // Only the passing of time in autumn. A change of the rules, or a
-        // jump back in time, redraws the forest without any leaves flying.
-        if (!now.falling() || !now.hasKinds() || now.step() <= was.step()
-                || !now.settings().equals(was.settings()) || !now.rules().equals(was.rules())) {
+        // Only the passing of time while leaves fall somewhere, the step out
+        // of the last fall window included. A change of the rules or of the
+        // places' years, or a jump back in time, redraws the forest without
+        // any leaves flying.
+        if (!(now.falling() || was.falling()) || !now.hasKinds() || now.step() <= was.step()
+                || !now.years().sameAs(was.years())) {
             return;
         }
         Minecraft game = Minecraft.getInstance();
@@ -328,6 +333,12 @@ public final class LeafBursts {
     /**
      * Whether a leaf spot shows fewer leaves after a step than before it:
      * it has thinned, shrunk or gone bare.
+     *
+     * <p>The two clocks share their leaf years ({@link #onStep} makes
+     * sure), so the spot's place is the same at both; the stage before the
+     * step is worked out here directly rather than through
+     * {@link LeafLook}, which keeps its memory of places for one clock at a
+     * time.</p>
      */
     private static boolean lostLeaves(LeafLook look, LeafClock was, LeafClock now, ClientLevel level, BlockState state,
                                       int x, int y, int z) {
@@ -340,7 +351,11 @@ public final class LeafBursts {
         if (schedule == null) {
             return false;
         }
-        return was.stage(schedule, x, y, z, Surround.depth(state)).ordinal() < stage.ordinal();
+        LeafMoment moment = was.moment(level.getNoiseBiome(x >> 2, y >> 2, z >> 2).value());
+        if (moment == null) {
+            return false;
+        }
+        return was.stage(moment, schedule, x, y, z, Surround.depth(state)).ordinal() < stage.ordinal();
     }
 
     /**

@@ -3,6 +3,86 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.8.0
+
+Every place goes through its own year, and what was left of features
+that are no longer used is gone (coolcritter22's decisions of
+2026-11-29).
+
+- **Each place its own leaf year.** The leaves fall at the end of each
+  place's own autumn, stay off through its own winter and come back at the
+  start of its own spring, as Seasons works these seasons out for every
+  biome from how warm it is through the year (the same seasons that give
+  it its colors). Plains keep about the calendar's year. A taiga, whose
+  winter is long, goes bare about 6 days before the plains and leafs out
+  about 6 days after them (with the calendar's default year of 56 days).
+  Where it is winter all year (snowy plains, snowy taiga, groves) the
+  trees that shed stand bare all year. Where the winter is shorter than
+  2 days, or a place has a cold spell but no winter of its own (a beach, a
+  stony shore), the trees are bare for 2 days around the coldest days, as
+  Seasons' own bare trees were. Places without a winter (jungles,
+  savannas, badlands, the desert, mangrove swamps, warm oceans) keep their
+  leaves. Height does not count, as for Seasons' colors.
+- `fallDays` and `returnDays` are cut to the length of the place's own
+  autumn and spring; where a place has only a short mild spell between two
+  winters, the fall and the return share it.
+- **The trees rest in their own place's winter too.** The season Dynamic
+  Leaves hands to Dynamic Trees is the place's own: the local season, and
+  how far into it. A tree rests in its local winter, and Dynamic Trees'
+  curves of the year follow the local seasons. Where it is winter all
+  year, trees grow and bear in the calendar's summer and rest the rest of
+  the year. Where there is no winter, or it is summer all year, Dynamic
+  Trees gets no season at all, as in a game without seasons. Dynamic
+  Trees' cold climate is no longer used: a cold place's own year already
+  has a long winter and a short summer.
+- **Needs Seasons 0.16.0 or newer**, which gives every place's year
+  (`SeasonsApi.placeYears`). Seasons no longer thins leaves or makes bare
+  trees: the thinning of the leaf pictures and their smaller copies for
+  far away moved here (`shape.LeafThinning`,
+  `client.sprite.CoverageKeepingContents`) and work as before, every
+  picture pixel for pixel the same.
+- **Removed: the limbs in layers** of 0.6.0, off since 0.7.0
+  (coolcritter22 chose Dynamic Trees' own branches). Gone with them: the
+  setting `layeredLimbs`, the growth rule `dynamicleaves:layered`, the
+  stored shapes (`tree_shapes` data), their tests and the shape tools in
+  `tools/limbs/`. Trees that grew limbs in layers keep their wood. The
+  photo session for trees (`dev.DevTreeShow`) stays; its file is now
+  written by hand (see the README).
+- **Removed: the order `inside_out`** for a kind of leaves. Every kind
+  goes from the edge of the crown inward, as all of them did since 0.5.0.
+  A line of `kinds` is now just the leaf block and its day, for example
+  `"dynamictrees:oak_leaves, 1"`. A line written before, with the order as
+  a third part, is still read; the order is left out of account.
+- **Removed: stepping aside for Serene Seasons.** Serene Seasons was only
+  a stand-in and is no longer in the pack.
+- `/dynamicleaves status` also says where the place you stand in is in
+  its own leaf year.
+- The rules a server sends to players have a new form (network version
+  2), so a server and its players must all have 0.8.0.
+- The world settings file (`config/dynamicleaves-common.toml`) is
+  rewritten once when the game starts, because descriptions changed and
+  `layeredLimbs` is gone (the log says "Correcting"). The values in it
+  stay as they are, and NeoForge keeps a copy of the old file. Each
+  sentence of a description now stands on a line of its own, so the
+  tooltips of the settings screen break where the sentences do.
+- README: the faces per leaf block of a bare tree are the ones measured
+  since 0.5.0 (oak 3.9, birch 3.5, dark oak 2.9 to 3.0), not those of the
+  flat twigs of 0.4.0.
+- Tests: new game tests for the leaf year of a place (the calendar's year
+  gives exactly the leaf calendar of 0.7 for many rules and season
+  lengths, short and missing winters, a taiga, one season all year, two
+  windows that share a short spell, 120 random years each covered once and
+  in order, and the real years of plains, taiga, beach, snowy plains and
+  desert from Seasons), a snowy place whose trees stay bare in summer, the
+  season of the trees place by place, and the thinning of the pictures.
+  The tests of the limbs and of the order are gone. The self test checks
+  that the player's game and the server cut every place's year the same
+  way and that the scene's place is where each look expects it. After a
+  day of the fall it counts the falling leaves of a look from the moment
+  the player's game has the new date, so the last leaves of autumn that
+  come down as the first day of winter begins are not taken for leaves
+  falling in winter.
+
 ## 0.7.1
 
 The in-game settings screen (Mods > Dynamic Leaves > Config) shows a name

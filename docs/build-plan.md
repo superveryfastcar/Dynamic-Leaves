@@ -47,6 +47,18 @@ in 0.5.0):
    breaking visual effect or something idk. If its not too performance
    costly."
 
+Owner's words of 2026-11-29, on the list of leftover code (fixed, built in
+0.8.0):
+
+10. "dynamic leaves local seasons": the leaves, and the trees' own year,
+    go by each place's local seasons as Seasons works them out.
+11. On the limbs in layers: "well do with dynamic trees". They are removed.
+12. On the code Seasons kept for its own bare trees: "keep what you need
+    but the code should be in the right place, where it logically fits".
+    The leaf thinning moved into Dynamic Leaves.
+13. On a decision card: where it is winter all year, trees grow in the
+    calendar's summer.
+
 On decision cards (2026-11-27, open; built on Claude's pick until answered):
 
 - Winter leaf spot: placeholder block with twigs near branches (pick),
@@ -973,6 +985,104 @@ Dynamic Trees and Seasons, under the name Dynamic Leaves.
   `DynamicLeaves`, `FoliageConfig` to `DynamicLeavesConfig` and so on).
   Words of the game that hold "foliage" (`foliageColorMultiplier`,
   `getAverageFoliageColor`) are the game's and stay.
+
+### 0.8.0 as built (2026-11-29): each place its own year, old code out
+
+From the owner's words 10 to 13 above, together with Seasons 0.16.0
+(which removed its own bare trees and gives the places' years).
+
+**Seasons' years.** `SeasonsApi.placeYears(level)` gives every biome its
+year cut into stretches of local seasons (`PlaceYear`: season, start,
+length). Start and length are in the year's phase: 0 is the first moment
+of the calendar's spring, and every calendar season is a quarter of the
+phase however many days it has. Seasons makes a new set whenever its
+climate, its winter and summer lines or its biome lists change, so the
+identity of a set is its version, and it makes one on each side (a
+player's game from the server's climate, right after joining). With the
+shipped climate plains are about the calendar's year (14 days each),
+a taiga has a winter of about 26 days and a summer of about 6, a beach
+has no winter, and the snowy biomes are winter all year.
+
+**`LeafYear`**, one per distinct place year. Bare in every stretch of local
+winter. The fall window ends where a bare spell begins and the return
+window begins where it ends, each as long as the setting but never longer
+than the stretch next to it. A bare spell is at least 2 days: a winter
+shorter than that is widened around its middle, and a year with no winter
+but an autumn followed by a spring gets 2 days around that change, both
+at most half way into the stretches on either side. Winter all year is
+bare all year; summer all year, or no cold moment at all, is full all
+year. Two windows that would overlap share the time between their spells
+in the ratio of their lengths. Positions are in the units of `LeafClock`
+(256 a step) from day 0 of the calendar's spring; the phase becomes days
+through the calendar's season lengths. A place whose stretches are the
+calendar's quarters gives exactly the leaf calendar of 0.7, which a test
+holds for seven sets of rules and four sets of season lengths.
+
+**`LeafYears`**, one set per side. A biome without a winter
+(`SeasonsApi.hasWinter` false) has no leaf year and keeps its leaves.
+Biomes with the same place year share one leaf year. A biome Seasons has
+no year for, and every biome before the years are known, goes by the
+calendar's year. `forLevel` hands back the set it was given until the
+places' years, the rules, the season lengths or the side's biome registry
+change, so here too the identity is the version.
+
+**`LeafClock`**, one per step: a `LeafMoment` per leaf year (full, falling,
+bare or coming back, how far into the window and how long the window is).
+The stage of a leaf block is the rule of before, with the window of its
+place instead of the calendar's fall and return. In a real world
+`allFull()` is never true, because a snowy biome is bare all year: so the
+leaf models and the walker ask the place of every block (by the stored
+biome, 4 by 4 by 4 blocks) also in summer. `LeafLook` remembers the last
+64 cubes it looked up, and the walker classes a section by its own list
+of biomes (all places in full leaf or without a winter, all bare, or
+mixed) before it counts or searches it.
+
+**Who asks.** `LeafLook` (the models), `SpotRule` and `LeafWalker` (the
+blocks; the walker also looks again when the years change), `LeafBursts`
+(compares the same place at the two steps, and does nothing when the
+years changed between them), `FallingLeaves` (only under places whose
+leaves are falling), the status command (the place the player stands in)
+and `TreeSeasons`.
+
+**`TreeSeasons`.** The season number Dynamic Trees gets is the local
+season's number plus how far through that stretch the place is. A tree
+rests in its local winter. Where there is no winter, or summer all year,
+the place gets no season number and Dynamic Trees' "no climate", so its
+own code gives a factor of 1 all year; Dynamic Trees copes with no season
+number (its fruit and pods skip their season checks, the hint on a seed
+asks at the world's origin). Where it is winter all year the number is
+the calendar's, and the tree rests outside the calendar's summer (word
+13). Snow on a leaf melts outside the local winter. Only Dynamic Trees'
+temperate curves are used; its cold climate is dropped, because a cold
+place's own year is already short. The step aside for Serene Seasons is
+gone.
+
+**Client and server.** They hold different biome objects for the same
+biome, so the self test compares by the biome's name. The client goes by
+the calendar's year until its Seasons has the server's climate, then
+makes new leaf years, a new clock and a redraw where the look changed.
+
+**Moved from Seasons.** `shape/LeafThinning` and
+`client/sprite/CoverageKeepingContents`. Checked against Seasons' own
+code before it was removed there: 3,000 pictures in 22,513 stages came out the
+same pixel for pixel, and the mipmap code is the same apart from its
+comments.
+
+**Removed.** The limbs in layers (`tree/LayeredLimbs`, `tree/LayeredLogic`,
+the `tree_shapes` data, `LayeredLimbsGameTests`, `tools/limbs/`, the
+setting `layeredLimbs`); `season/TreeOrder` and the third part of a
+`kinds` line (old lines are still read, network version 2); the note on
+the old `twigs` field of the atlas source; the Serene Seasons step aside;
+the calls to Seasons' removed `withoutBareLeaves` and `leafSprite`.
+
+**Tests.** New `LocalYearGameTests` (the leaf year of a place, arithmetic
+and live), `whereItIsWinterAllYearLeavesStayOff` (a snowy place keeps its
+trees bare in summer, and plains give the crown back),
+`basicThinningKeepsItsShare`, and the tree year tests rewritten place by
+place (`noWinterMeansNoSeasons`, `eachPlaceHasItsOwnSeason`,
+`winterAllYearGrowsInTheCalendarsSummer`). The self test checks that the
+player's game and the server cut every place's year the same way and that
+the scene's place is where each look expects it.
 
 ## Tests
 

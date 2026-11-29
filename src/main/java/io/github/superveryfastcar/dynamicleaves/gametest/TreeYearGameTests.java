@@ -25,6 +25,8 @@ import io.github.superveryfastcar.dynamicleaves.world.Restore;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons.Factor;
+import io.github.superveryfastcar.seasons.api.PlaceYear;
+import io.github.superveryfastcar.seasons.api.PlaceYears;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,6 +53,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
@@ -179,9 +182,9 @@ public final class TreeYearGameTests {
      * two blocks: a spot where fruit can hang, and where something that
      * lay on the leaf can fall when the leaf goes.
      *
-     * <p>A crown of limbs in layers is closed like a dome: a leaf block
-     * that is open to the sky has leaves under it, and one that is open
-     * to the ground has leaves above it. When snow has to lie on the
+     * <p>A crown can be closed like a dome: a leaf block that is open to
+     * the sky has leaves under it, and one that is open to the ground has
+     * leaves above it. When snow has to lie on the
      * leaf ({@code openAbove}) and no leaf block of the tree is open both
      * ways, the test makes such a spot: it takes the leaf blocks out from
      * under the outermost leaf block that is open to the sky. That
@@ -234,36 +237,159 @@ public final class TreeYearGameTests {
     // The season source, as arithmetic
     // ------------------------------------------------------------------
 
-    /** Where there is no winter there are no seasons: every factor is 1, all year. */
+    /**
+     * A year like a taiga's, as Seasons cuts it: a long winter round the
+     * calendar's (from phase 0.64 to 0.11 of the next year, about 26 days
+     * of the calendar's 56), a short summer round the calendar's middle of
+     * summer, spring and autumn between.
+     */
+    private static final PlaceYear TAIGA = new PlaceYear(List.of(
+            new PlaceYear.Stretch(Season.SPRING, 0.11, 0.208),
+            new PlaceYear.Stretch(Season.SUMMER, 0.318, 0.114),
+            new PlaceYear.Stretch(Season.AUTUMN, 0.432, 0.208),
+            new PlaceYear.Stretch(Season.WINTER, 0.64, 0.47)));
+
+    /** A year like a beach's: no winter, the autumn hands over to the spring. */
+    private static final PlaceYear BEACH = new PlaceYear(List.of(
+            new PlaceYear.Stretch(Season.SPRING, 0.0, 0.2),
+            new PlaceYear.Stretch(Season.SUMMER, 0.2, 0.6),
+            new PlaceYear.Stretch(Season.AUTUMN, 0.8, 0.2)));
+
+    /** Winter all year, as in snowy plains. */
+    private static final PlaceYear SNOWY = new PlaceYear(List.of(new PlaceYear.Stretch(Season.WINTER, 0.0, 1.0)));
+
+    /** Summer all year. */
+    private static final PlaceYear HOT = new PlaceYear(List.of(new PlaceYear.Stretch(Season.SUMMER, 0.0, 1.0)));
+
+    /** The seasons of the calendar as a place's year: each a quarter. */
+    private static final PlaceYear CALENDAR = new PlaceYear(List.of(
+            new PlaceYear.Stretch(Season.SPRING, 0.0, 0.25),
+            new PlaceYear.Stretch(Season.SUMMER, 0.25, 0.25),
+            new PlaceYear.Stretch(Season.AUTUMN, 0.5, 0.25),
+            new PlaceYear.Stretch(Season.WINTER, 0.75, 0.25)));
+
+    /**
+     * Where there is no winter, and where it is summer all year, there are
+     * no seasons: every factor is 1, all year, and Dynamic Trees gets no
+     * season number.
+     */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
     public static void noWinterMeansNoSeasons(GameTestHelper helper) {
-        for (Factor which : Factor.values()) {
-            for (float season = 0.0F; season < 4.0F; season += 0.25F) {
-                for (boolean inWinter : List.of(false, true)) {
-                    float factor = TreeSeasons.factor(which, ClimateZoneType.NONE, season, inWinter, 0.0F);
-                    check(Math.abs(factor - 1.0F) < CLOSE,
-                            which + " is 1 where there is no winter, at season " + season + ": " + factor);
+        for (float season = 0.0F; season < 4.0F; season += 0.25F) {
+            for (TreeSeasons.Place place : List.of(TreeSeasons.place(false, null, season), TreeSeasons.place(false, TAIGA, season),
+                    TreeSeasons.place(true, HOT, season))) {
+                check(!place.hasSeasons() && place.climate() == ClimateZoneType.NONE && !place.resting() && !place.winter(),
+                        "no seasons at season " + season + ": " + place);
+                for (Factor which : Factor.values()) {
+                    for (boolean inWinter : List.of(false, true)) {
+                        float factor = TreeSeasons.factor(which, place, inWinter, 0.0F);
+                        check(Math.abs(factor - 1.0F) < CLOSE, which + " is 1 where there are no seasons, at season " + season + ": " + factor);
+                    }
                 }
             }
+        }
+        check(TreeSeasons.climate(false, null) == ClimateZoneType.NONE && TreeSeasons.climate(true, HOT) == ClimateZoneType.NONE,
+                "no winter, or summer all year: no seasons");
+        for (PlaceYear year : java.util.Arrays.asList(null, TAIGA, BEACH, SNOWY, CALENDAR)) {
+            check(TreeSeasons.climate(true, year) == ClimateZoneType.TEMPERATE, "a place with a winter has a temperate year: " + year);
         }
         helper.succeed();
     }
 
-    /** In winter a tree rests: nothing grows, no seed falls, no fruit comes. */
+    /**
+     * The season number of a place is its own: the number of the local
+     * season it is in, and how far through that stretch it is. A place
+     * whose seasons are the calendar's, or whose year Seasons does not
+     * have, has the calendar's number.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
+    public static void eachPlaceHasItsOwnSeason(GameTestHelper helper) {
+        for (int step = 0; step < 400; step++) {
+            float calendar = step / 100.0F;
+            double phase = calendar / 4.0;
+            for (PlaceYear year : List.of(CALENDAR, TAIGA, BEACH)) {
+                TreeSeasons.Place place = TreeSeasons.place(true, year, calendar);
+                PlaceYear.Stretch stretch = year.stretches().get(year.indexAt(phase));
+                check(place.hasSeasons() && (int) place.season() == stretch.season().ordinal(),
+                        "the whole part of the number is the local season " + stretch.season() + " at " + calendar + ": " + place);
+                double into = ((phase - stretch.start()) % 1.0 + 1.0) % 1.0 / stretch.length();
+                check(Math.abs(place.season() - stretch.season().ordinal() - Math.min(0.999, into)) < 0.001,
+                        "and the rest how far through the stretch it is, at " + calendar + ": " + place);
+                check(place.winter() == (stretch.season() == Season.WINTER) && place.resting() == place.winter(),
+                        "a tree rests exactly in its place's winter, at " + calendar + ": " + place);
+            }
+            // The calendar's seasons as a year, and no year at all, give the calendar's number.
+            TreeSeasons.Place calendarYear = TreeSeasons.place(true, CALENDAR, calendar);
+            TreeSeasons.Place noYear = TreeSeasons.place(true, null, calendar);
+            check(Math.abs(calendarYear.season() - calendar) < 0.001 && Math.abs(noYear.season() - calendar) < 0.001,
+                    "a place with the calendar's seasons, or without a year, has the calendar's number at " + calendar
+                            + ": " + calendarYear + " and " + noYear);
+            check(noYear.resting() == TreeSeasons.isWinter(calendar), "without a year a tree rests in the calendar's winter, at " + calendar);
+        }
+        // A taiga runs ahead into winter and comes out of it late; plains still grow on both sides.
+        for (float calendar : new float[] {0.2F, 0.35F, 2.7F, 2.9F}) {
+            TreeSeasons.Place taiga = TreeSeasons.place(true, TAIGA, calendar);
+            TreeSeasons.Place plains = TreeSeasons.place(true, CALENDAR, calendar);
+            check(taiga.resting() && !plains.resting(), "at " + calendar + " a taiga's trees rest and those of plains do not");
+            check(TreeSeasons.factor(Factor.GROWTH, taiga, false, 0.0F) == 0.0F
+                    && TreeSeasons.factor(Factor.GROWTH, plains, false, 0.0F) > 0.0F, "so the taiga's trees do not grow there and those of plains do");
+        }
+        // A beach has no winter: its trees never rest.
+        for (int step = 0; step < 400; step++) {
+            float calendar = step / 100.0F;
+            TreeSeasons.Place beach = TreeSeasons.place(true, BEACH, calendar);
+            check(!beach.resting() && !beach.winter() && beach.season() < 3.0F, "trees on a beach never rest, at " + calendar + ": " + beach);
+        }
+        helper.succeed();
+    }
+
+    /** Where it is winter all year, trees grow in the calendar's summer and rest the rest of the year (coolcritter22, 2026-11-29). */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
+    public static void winterAllYearGrowsInTheCalendarsSummer(GameTestHelper helper) {
+        boolean grewOutsideSummer = false;
+        for (int step = 0; step < 400; step++) {
+            float calendar = step / 100.0F;
+            TreeSeasons.Place snowy = TreeSeasons.place(true, SNOWY, calendar);
+            boolean calendarSummer = calendar >= 1.0F && calendar < 2.0F;
+            check(snowy.hasSeasons() && snowy.winter() && Math.abs(snowy.season() - calendar) < 0.001,
+                    "a snowy place is in winter all year, and has the calendar's number, at " + calendar + ": " + snowy);
+            check(snowy.resting() == !calendarSummer, "its trees rest exactly outside the calendar's summer, at " + calendar + ": " + snowy);
+            for (Factor which : Factor.values()) {
+                float factor = TreeSeasons.factor(which, snowy, false, 0.0F);
+                check(calendarSummer || factor == 0.0F, which + " is 0 outside the calendar's summer, at " + calendar + ": " + factor);
+            }
+            if (calendarSummer) {
+                check(TreeSeasons.factor(Factor.GROWTH, snowy, false, 0.0F) > 0.5F, "in the calendar's summer its trees grow, at " + calendar);
+            } else {
+                grewOutsideSummer |= TreeSeasons.factor(Factor.GROWTH, snowy, true, 0.0F) > 0.0F;
+            }
+        }
+        check(grewOutsideSummer, "with growthInWinter its trees grow outside the calendar's summer too");
+        helper.succeed();
+    }
+
+    /** In its place's winter a tree rests: nothing grows, no seed falls, no fruit comes. */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
     public static void treesRestInWinter(GameTestHelper helper) {
-        for (ClimateZoneType climate : List.of(ClimateZoneType.TEMPERATE, ClimateZoneType.COLD)) {
-            for (float season = 3.0F; season < 4.0F; season += 0.1F) {
-                check(TreeSeasons.isWinter(season), season + " is in winter");
+        for (PlaceYear year : java.util.Arrays.asList(null, CALENDAR, TAIGA)) {
+            int resting = 0;
+            for (int step = 0; step < 80; step++) {
+                float calendar = step / 20.0F;
+                TreeSeasons.Place place = TreeSeasons.place(true, year, calendar);
+                if (!place.winter()) {
+                    continue;
+                }
+                resting++;
                 for (Factor which : Factor.values()) {
-                    float resting = TreeSeasons.factor(which, climate, season, false, 0.0F);
-                    check(resting == 0.0F, which + " is 0 in winter in a " + climate + " place: " + resting);
+                    float factor = TreeSeasons.factor(which, place, false, 0.0F);
+                    check(factor == 0.0F, which + " is 0 in its place's winter (" + year + "), at " + calendar + ": " + factor);
                 }
             }
-            // Just before and just after winter it is not 0 everywhere.
-            check(TreeSeasons.factor(Factor.SEEDS, climate, 2.0F, false, 0.0F) > 0.0F,
-                    "seeds fall at the start of autumn in a " + climate + " place");
+            check(resting > 0, "the place has a winter: " + year);
         }
+        // Just before and just after winter it is not 0 everywhere.
+        check(TreeSeasons.factor(Factor.SEEDS, TreeSeasons.place(true, null, 2.0F), false, 0.0F) > 0.0F,
+                "seeds fall at the start of autumn");
         helper.succeed();
     }
 
@@ -272,8 +398,9 @@ public final class TreeYearGameTests {
     public static void growthInWinterSwitchesTheRestOff(GameTestHelper helper) {
         boolean any = false;
         for (float season = 3.0F; season < 4.0F; season += 0.1F) {
-            float growing = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.TEMPERATE, season, true, 0.0F);
-            float resting = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.TEMPERATE, season, false, 0.0F);
+            TreeSeasons.Place place = TreeSeasons.place(true, null, season);
+            float growing = TreeSeasons.factor(Factor.GROWTH, place, true, 0.0F);
+            float resting = TreeSeasons.factor(Factor.GROWTH, place, false, 0.0F);
             check(resting == 0.0F, "a tree rests in winter while the setting is off");
             any |= growing > 0.0F;
         }
@@ -284,38 +411,44 @@ public final class TreeYearGameTests {
     /** Growth follows the year: highest in summer, lowest in winter, and it comes and goes smoothly. */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
     public static void growthFollowsTheYear(GameTestHelper helper) {
-        float summer = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.TEMPERATE, 1.5F, true, 0.0F);
-        float spring = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.TEMPERATE, 0.5F, true, 0.0F);
-        float autumn = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.TEMPERATE, 2.5F, true, 0.0F);
-        float winter = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.TEMPERATE, 3.5F, true, 0.0F);
+        float summer = TreeSeasons.factor(Factor.GROWTH, TreeSeasons.place(true, null, 1.5F), true, 0.0F);
+        float spring = TreeSeasons.factor(Factor.GROWTH, TreeSeasons.place(true, null, 0.5F), true, 0.0F);
+        float autumn = TreeSeasons.factor(Factor.GROWTH, TreeSeasons.place(true, null, 2.5F), true, 0.0F);
+        float winter = TreeSeasons.factor(Factor.GROWTH, TreeSeasons.place(true, null, 3.5F), true, 0.0F);
         check(Math.abs(summer - 1.0F) < CLOSE, "a tree grows at full speed in midsummer: " + summer);
         check(winter < spring && winter < autumn, "it grows slowest in midwinter: " + winter);
         check(spring > 0.0F && autumn > 0.0F, "it still grows in spring and autumn");
         check(winter == 0.0F, "it does not grow in midwinter at all: " + winter);
-        // A cold place has a shorter year of growth than a temperate one.
-        float coldSpring = TreeSeasons.factor(Factor.GROWTH, ClimateZoneType.COLD, 0.5F, true, 0.0F);
-        check(coldSpring < spring, "spring in a cold place is slower than in a temperate one: " + coldSpring);
+        // A place with a long winter has a shorter year of growth than plains.
+        double taigaYear = 0.0;
+        double plainsYear = 0.0;
+        for (int step = 0; step < 400; step++) {
+            float calendar = step / 100.0F;
+            taigaYear += TreeSeasons.factor(Factor.GROWTH, TreeSeasons.place(true, TAIGA, calendar), false, 0.0F);
+            plainsYear += TreeSeasons.factor(Factor.GROWTH, TreeSeasons.place(true, CALENDAR, calendar), false, 0.0F);
+        }
+        check(taigaYear < plainsYear * 0.8, "a taiga's trees grow less over the year than those of plains: " + taigaYear + " against " + plainsYear);
         // Fruit peaks in summer, as the hint on a seed says.
-        float fruitSummer = TreeSeasons.factor(Factor.FRUIT, ClimateZoneType.TEMPERATE, 1.5F, true, 0.0F);
-        float fruitSpring = TreeSeasons.factor(Factor.FRUIT, ClimateZoneType.TEMPERATE, 0.2F, true, 0.0F);
+        float fruitSummer = TreeSeasons.factor(Factor.FRUIT, TreeSeasons.place(true, null, 1.5F), true, 0.0F);
+        float fruitSpring = TreeSeasons.factor(Factor.FRUIT, TreeSeasons.place(true, null, 0.2F), true, 0.0F);
         check(fruitSummer > fruitSpring, "fruit comes more readily in summer than at the start of spring");
         helper.succeed();
     }
 
-    /** A kind of tree whose year is shifted gets the shifted curve, but rests in the world's winter all the same. */
+    /** A kind of tree whose year is shifted gets the shifted curve, but rests in its place's winter all the same. */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
     public static void theShiftOfAKindMovesItsCurveOnly(GameTestHelper helper) {
         // Late autumn, where the curve is on its way down and not at its
         // highest or lowest: there a shift shows.
-        float plain = TreeSeasons.factor(Factor.SEEDS, ClimateZoneType.TEMPERATE, 2.4F, true, 0.0F);
-        float shifted = TreeSeasons.factor(Factor.SEEDS, ClimateZoneType.TEMPERATE, 2.4F, true, 0.2F);
-        float asIfLater = TreeSeasons.factor(Factor.SEEDS, ClimateZoneType.TEMPERATE, 2.6F, true, 0.0F);
+        float plain = TreeSeasons.factor(Factor.SEEDS, TreeSeasons.place(true, null, 2.4F), true, 0.0F);
+        float shifted = TreeSeasons.factor(Factor.SEEDS, TreeSeasons.place(true, null, 2.4F), true, 0.2F);
+        float asIfLater = TreeSeasons.factor(Factor.SEEDS, TreeSeasons.place(true, null, 2.6F), true, 0.0F);
         check(Math.abs(shifted - asIfLater) < CLOSE,
                 "a shift of a fifth of a season answers as a fifth of a season later: " + shifted + " and " + asIfLater);
         check(plain - shifted > CLOSE, "and it makes a difference: " + plain + " against " + shifted);
         // In winter it rests, whatever its shift.
-        check(TreeSeasons.factor(Factor.FRUIT, ClimateZoneType.TEMPERATE, 3.2F, false, 1.5F) == 0.0F,
-                "a shifted kind rests in the world's winter too");
+        check(TreeSeasons.factor(Factor.FRUIT, TreeSeasons.place(true, null, 3.2F), false, 1.5F) == 0.0F,
+                "a shifted kind rests in its place's winter too");
         // A shift that runs past the end of the year comes back at its start.
         check(Math.abs(TreeSeasons.wrap(3.5F + 1.0F) - 0.5F) < CLOSE, "the year wraps around");
         helper.succeed();
@@ -333,44 +466,49 @@ public final class TreeYearGameTests {
         check(manager instanceof TreeSeasons, "Dynamic Trees' season source is Dynamic Leaves', not " + manager.getClass());
         BlockPos spot = helper.absolutePos(new BlockPos(1, 0, 1));
 
-        // The season is the Calendar's, on Dynamic Trees' scale.
-        Calendar calendar = Calendar.of(level);
-        Season season = calendar.date().season();
-        Float value = manager.getSeasonValue(level, spot);
-        check(value != null, "Dynamic Leaves gives Dynamic Trees a season");
-        check(value >= season.ordinal() && value < season.ordinal() + 1.0F,
-                "the season number " + value + " lies in " + season);
+        // The place: the biome is read the way the game stores it, in
+        // cubes of 4 by 4 by 4 blocks, which is the same reading the leaf
+        // blocks go by: a tree must never rest in a wood whose leaves stay.
+        Biome biome = level.getNoiseBiome(QuartPos.fromBlock(spot.getX()), QuartPos.fromBlock(spot.getY()),
+                QuartPos.fromBlock(spot.getZ())).value();
+        boolean winterHere = SeasonsApi.hasWinter(biome);
+        PlaceYears years = SeasonsApi.placeYears(level);
+        check(years != null, "the server knows the years of the places");
+        PlaceYear year = years.of(biome);
+        check(winterHere && year != null, "the test world has a winter and a year of its own where the tests stand: " + year);
+        float calendar = TreeSeasons.calendarValue(level);
+        Season calendarSeason = Calendar.of(level).date().season();
+        check(calendar >= calendarSeason.ordinal() && calendar < calendarSeason.ordinal() + 1.0F,
+                "the calendar's number " + calendar + " lies in " + calendarSeason);
 
-        // The climate is Seasons' winter rule plus the biome's temperature.
-        // The biome is read the way the game stores it, in cubes of 4 by 4
-        // by 4 blocks, which is the same reading the leaf blocks go by: a
-        // tree must never rest in a wood whose leaves stay.
+        // The season is the place's own, on Dynamic Trees' scale.
+        TreeSeasons.Place place = TreeSeasons.place(winterHere, year, calendar);
+        Float value = manager.getSeasonValue(level, spot);
+        check(value != null && close(value, place.season()), "Dynamic Leaves gives Dynamic Trees the place's own season: " + value + ", " + place);
+        check((int) (float) value == year.seasonAt(calendar / 4.0).ordinal(),
+                "the season number " + value + " lies in the place's local season " + year.seasonAt(calendar / 4.0));
+
+        // The climate: seasons exactly where Seasons says there is a winter.
         ClimateZoneType climate = manager.getClimate(level, spot);
-        boolean winterHere = SeasonsApi.hasWinter(level.getNoiseBiome(
-                QuartPos.fromBlock(spot.getX()), QuartPos.fromBlock(spot.getY()),
-                QuartPos.fromBlock(spot.getZ())).value());
-        check(winterHere == (climate != ClimateZoneType.NONE),
-                "the place has seasons (" + climate + ") exactly where Seasons says there is a winter (" + winterHere + ")");
-        check(climate != ClimateZoneType.TROPICAL && climate != ClimateZoneType.ARID,
-                "Dynamic Leaves never answers with a wet-and-dry climate: " + climate);
+        check(climate == TreeSeasons.climate(winterHere, year) && climate == ClimateZoneType.TEMPERATE,
+                "the place has seasons (" + climate + ") where Seasons says there is a winter (" + winterHere + ")");
+        check(climate != ClimateZoneType.TROPICAL && climate != ClimateZoneType.ARID && climate != ClimateZoneType.COLD,
+                "Dynamic Leaves never answers with a wet-and-dry or a cold climate: " + climate);
 
         // And the three factors are the arithmetic's.
         boolean inWinter = DynamicLeavesConfig.growthInWinter();
-        check(close(manager.getGrowthFactor(level, spot, 0.0F),
-                        TreeSeasons.factor(Factor.GROWTH, climate, value, inWinter, 0.0F)),
+        check(close(manager.getGrowthFactor(level, spot, 0.0F), TreeSeasons.factor(Factor.GROWTH, place, inWinter, 0.0F)),
                 "growth is what the rule says");
-        check(close(manager.getSeedDropFactor(level, spot, 0.0F),
-                        TreeSeasons.factor(Factor.SEEDS, climate, value, inWinter, 0.0F)),
+        check(close(manager.getSeedDropFactor(level, spot, 0.0F), TreeSeasons.factor(Factor.SEEDS, place, inWinter, 0.0F)),
                 "seed drop is what the rule says");
-        check(close(manager.getFruitProductionFactor(level, spot, 0.5F),
-                        TreeSeasons.factor(Factor.FRUIT, climate, value, inWinter, 0.5F)),
+        check(close(manager.getFruitProductionFactor(level, spot, 0.5F), TreeSeasons.factor(Factor.FRUIT, place, inWinter, 0.5F)),
                 "fruit is what the rule says, with a shift too");
+        check(manager.shouldSnowMelt(level, spot) == !place.winter(), "snow melts unless the place is in its winter");
 
         // Nothing of this is stored, so it may be asked from any thread.
         manager.flushMappings();
         manager.clearCache(level);
-        check(close(manager.getGrowthFactor(level, spot, 0.0F),
-                        TreeSeasons.factor(Factor.GROWTH, climate, value, inWinter, 0.0F)),
+        check(close(manager.getGrowthFactor(level, spot, 0.0F), TreeSeasons.factor(Factor.GROWTH, place, inWinter, 0.0F)),
                 "the answer does not change when Dynamic Trees empties its memory");
         helper.succeed();
     }

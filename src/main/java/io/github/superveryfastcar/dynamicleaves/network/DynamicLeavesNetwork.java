@@ -14,9 +14,10 @@ public final class DynamicLeavesNetwork {
 
     /**
      * Version of Dynamic Leaves' network format. Raise it whenever
-     * {@link LeafCalendarPayload} changes shape.
+     * {@link LeafCalendarPayload} changes shape. 2 since 0.8.0: a kind of
+     * leaves no longer carries an order.
      */
-    private static final String PROTOCOL_VERSION = "1";
+    private static final String PROTOCOL_VERSION = "2";
 
     private DynamicLeavesNetwork() {
     }

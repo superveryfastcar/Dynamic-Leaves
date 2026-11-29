@@ -6,7 +6,6 @@ import io.github.superveryfastcar.dynamicleaves.command.DynamicLeavesCommand;
 import io.github.superveryfastcar.dynamicleaves.compat.DistantHorizons;
 import io.github.superveryfastcar.dynamicleaves.network.DynamicLeavesNetwork;
 import io.github.superveryfastcar.dynamicleaves.season.LeafCalendar;
-import io.github.superveryfastcar.dynamicleaves.tree.LayeredLimbs;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.Restore;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
@@ -75,8 +74,6 @@ import org.slf4j.Logger;
  *       belongs to.</li>
  *   <li>{@code world} package: swaps leaf blocks and bare blocks on the
  *       server, and tells Dynamic Trees what the season is.</li>
- *   <li>{@code tree} package: the shape of the trees' own limbs (level
- *       limbs in layers), for trees in new land and trees that grow.</li>
  *   <li>{@code network} package: sends the world's rules to the players.</li>
  *   <li>{@code command} package: the command {@code /dynamicleaves}.</li>
  *   <li>{@code compat} package: the link to Distant Horizons.</li>
@@ -143,10 +140,6 @@ public final class DynamicLeaves {
         }));
         NeoForge.EVENT_BUS.addListener((ServerAboutToStartEvent event) -> TreeSeasons.install());
 
-        // The shape of the trees' own limbs: stored shapes and a growth
-        // rule for limbs in layers (see the tree package).
-        LayeredLimbs.register(modBus, NeoForge.EVENT_BUS);
-
         // The link to Distant Horizons, if it is installed: far crowns
         // keep their leaves all year.
         modBus.addListener((FMLCommonSetupEvent event) -> event.enqueueWork(DistantHorizons::init));
@@ -169,7 +162,6 @@ public final class DynamicLeaves {
         }
         WalkSettings walk = DynamicLeavesConfig.walkSettings();
         LeafWalker.setSettings(walk);
-        LayeredLimbs.settingChanged();
         // The file is read on a thread of its own (or on the settings screen's); the
         // restore and the players are looked after on the server's thread.
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
