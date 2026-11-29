@@ -76,8 +76,8 @@ neoForge {
                 }
                 programArguments.addAll '--width', '1600', '--height', '900'
             }
-            // A photo session of tree shapes listed in a text file (see
-            // DevTreeShow in the dev package and tools/limbs/layers.py):
+            // A photo session of trees listed in a text file (see
+            // DevTreeShow in the dev package):
             //   ./gradlew runClient -Pdynamicleaves.show=build/tree-show.txt
             if (project.findProperty('dynamicleaves.show') != null) {
                 systemProperty 'dynamicleaves.dev.show', project.file(project.findProperty('dynamicleaves.show')).absolutePath

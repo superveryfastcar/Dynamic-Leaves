@@ -69,13 +69,17 @@ public final class LeafCalendar {
     }
 
     /**
-     * The leaf calendar of a world at this moment, by the rules given.
+     * The leaf calendar of a world at this moment, by the rules given and
+     * the years of the places as Seasons knows them on the world's side
+     * ({@link LeafYears#forLevel}). Makes new leaf years every time; the
+     * leaf walker and the player's game keep theirs from step to step.
      *
      * @param level    the world; its date comes from the Calendar mod
      * @param settings the rules
      */
     public static LeafClock clockOf(LevelReader level, SeasonSettings settings) {
         Calendar calendar = Calendar.of(level);
-        return LeafClock.of(settings, calendar.rules(), LeafClock.stepOf(settings, calendar.date().dayOfYear(), calendar.tickOfDay()));
+        LeafYears years = LeafYears.forLevel(level, settings, calendar.rules(), null);
+        return LeafClock.of(years, LeafClock.stepOf(settings, calendar.date().dayOfYear(), calendar.tickOfDay()));
     }
 }

@@ -93,9 +93,6 @@ public final class DynamicLeavesConfig {
     /** Whether trees grow, drop seeds and bear fruit in winter too. */
     public static final ModConfigSpec.BooleanValue GROWTH_IN_WINTER;
 
-    /** Whether trees get limbs in layers. */
-    public static final ModConfigSpec.BooleanValue LAYERED_LIMBS;
-
     static {
         SeasonSettings standard = SeasonSettings.DEFAULT;
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -103,30 +100,32 @@ public final class DynamicLeavesConfig {
         b.comment("The leaf calendar: when the trees of Dynamic Trees lose their leaves and get them back.",
                   "These are rules of the world. On a server only the server's own file counts: it sends them to every player.",
                   "Changes to this file are used as soon as it is saved.",
-                  "Days are days of the Calendar mod. Parts of a day are allowed (0.5 is half a day).")
+                  "Days are days of the Calendar mod. Parts of a day are allowed (0.5 is half a day).",
+                  "Autumn, winter and spring are each place's own, as Seasons works them out: a taiga goes bare days before plains do.",
+                  "Where it is winter all year (snowy plains) trees stay bare; where there is no winter (a beach) they are bare for 2 days around the coldest days.")
          .push("leafCalendar");
         ENABLED = b.comment("false: trees keep their leaves all year.")
                 .define("enabled", standard.enabled());
-        FALL_DAYS = b.comment("The leaves fall during this many days at the end of autumn.",
-                              "On the last of them every tree that sheds is bare. Not more than autumn is long.")
+        FALL_DAYS = b.comment("The leaves fall during this many days at the end of a place's autumn.",
+                              "On the last of them, when the place's winter begins, every tree there that sheds is bare.",
+                              "Not more than that autumn is long.")
                 .defineInRange("fallDays", standard.fallDays(), SeasonSettings.MIN_DAYS, SeasonSettings.MAX_DAYS);
-        RETURN_DAYS = b.comment("The leaves come back during this many days at the start of spring.",
-                                "On the last of them every tree is in full leaf. Not more than spring is long.")
+        RETURN_DAYS = b.comment("The leaves come back during this many days at the start of a place's spring.",
+                                "On the last of them every tree there is in full leaf. Not more than that spring is long.")
                 .defineInRange("returnDays", standard.returnDays(), SeasonSettings.MIN_DAYS, SeasonSettings.MAX_DAYS);
         TREE_DAYS = b.comment("How many of those days a single tree takes to lose its leaves, or to grow them.",
-                              "Lower than \"Days of leaf fall\" (fallDays) and \"Days of new leaves\" (returnDays), so that not all",
-                              "trees change at once: kinds start on different days (see \"Kinds of leaves that fall\", kinds)",
-                              "and trees start a little apart (see \"Trees start apart\", shiftDays).",
+                              "Lower than \"Days of leaf fall\" (fallDays) and \"Days of new leaves\" (returnDays), so that not all trees change at once.",
+                              "Kinds start on different days (see \"Kinds of leaves that fall\", kinds) and trees start a little apart (see \"Trees start apart\", shiftDays).",
                               "A tree that starts late takes fewer days, so that it is done in time.")
                 .defineInRange("treeDays", standard.treeDays(), SeasonSettings.MIN_DAYS, SeasonSettings.MAX_DAYS);
         BUD_DAYS = b.comment("In spring a tree first shows buds on its twigs and no leaves.",
                              "This many of its days (\"Days one tree takes\", treeDays) go to the buds. 0: leaves at once.")
                 .defineInRange("budDays", standard.budDays(), 0.0, SeasonSettings.MAX_EXTRA_DAYS);
-        SHIFT_DAYS = b.comment("Trees of the same kind do not start on the same hour. Depending on where it stands,",
-                               "a tree starts up to this many days after its kind's day. 0: all at once.")
+        SHIFT_DAYS = b.comment("Trees of the same kind do not start on the same hour.",
+                               "Depending on where it stands, a tree starts up to this many days after its kind's day. 0: all at once.")
                 .defineInRange("shiftDays", standard.shiftDays(), 0.0, SeasonSettings.MAX_EXTRA_DAYS);
-        SHIFT_PATCH = b.comment("Trees close to each other start close in time. This is how many blocks across",
-                                "the patches of the landscape are within which the start changes smoothly.")
+        SHIFT_PATCH = b.comment("Trees close to each other start close in time.",
+                                "This is how many blocks across the patches of the landscape are within which the start changes smoothly.")
                 .defineInRange("shiftPatch", standard.shiftPatch(), SeasonSettings.MIN_PATCH, SeasonSettings.MAX_PATCH);
         STEPS_PER_DAY = b.comment("The leaves do not change all the time, but this many times a day, at even spaces.",
                                   "More steps: smoother, but the landscape is drawn again more often while leaves fall or grow.")
@@ -135,23 +134,18 @@ public final class DynamicLeavesConfig {
                                "1: all leaf blocks of a tree change together. Low: one after the other, each quickly.")
                 .defineInRange("spotShare", standard.spotShare(), SeasonSettings.MIN_SPOT_SHARE, 1.0);
         DEPTH_WEIGHT = b.comment("In which order the leaf blocks of a tree change.",
-                                 "1: strictly by how deep they sit in the crown (see kinds for the direction).",
+                                 "1: strictly by how deep they sit in the crown. In autumn the far edge of the crown goes first, so that the last leaves hang on at the twigs; in spring the twigs go first.",
                                  "0: in no order at all. In between: by depth, with some leaf blocks out of turn.")
                 .defineInRange("depthWeight", standard.depthWeight(), 0.0, 1.0);
-        DEEPEST = b.comment("Dynamic Trees gives every leaf block a number for how well it is supplied: 1 at the far",
-                            "edge of the crown, higher toward the twig. Blocks with this number or more count as",
-                            "sitting right at the twig. Most trees go up to 4.")
+        DEEPEST = b.comment("Dynamic Trees gives every leaf block a number for how well it is supplied: 1 at the far edge of the crown, higher toward the twig.",
+                            "Blocks with this number or more count as sitting right at the twig. Most trees go up to 4.")
                 .defineInRange("deepest", standard.deepest(), SeasonSettings.MIN_DEEPEST, SeasonSettings.MAX_DEEPEST);
         KINDS = b.comment("The kinds of leaves that fall, one line each. All other leaves stay green.",
-                          "A line is: the id of the leaf block, the day its kind starts on, the order.",
-                          "  day: 0 for the kinds that start first, 1 for those that start a day later, and so on (up to "
-                                  + (int) LeafSchedule.MAX_START_DAY + ").",
-                          "  order: outside_in (the leaves at the far edge of the crown fall first) or",
-                          "         inside_out (those at the twigs fall first). In spring leaves always grow from the twigs outward.",
-                          "Leaves of other mods' Dynamic Trees addons can be added here. For their own pictures of",
-                          "thinned and young leaves, their texture must be listed in a resource pack (see the README).")
+                          "A line is: the id of the leaf block, then the day its kind starts on: 0 for the kinds that start first, 1 for those that start a day later, and so on (up to " + (int) LeafSchedule.MAX_START_DAY + ").",
+                          "Leaves of other mods' Dynamic Trees addons can be added here.",
+                          "For their own pictures of thinned and young leaves, their texture must be listed in a resource pack (see the README).")
                 .defineListAllowEmpty("kinds", SeasonSettings.defaultKindLines(),
-                        () -> "dynamictrees:oak_leaves, 0, outside_in", SeasonSettings::isKindLine);
+                        () -> "dynamictrees:oak_leaves, 0", SeasonSettings::isKindLine);
         b.pop();
 
         WalkSettings walk = WalkSettings.DEFAULT;
@@ -164,20 +158,18 @@ public final class DynamicLeavesConfig {
         BARE_BLOCKS = b.comment("false: leaf blocks are never swapped. Bare trees then still give shade, hold snow and stop arrows.",
                                 "Bare blocks already in the world are turned back into leaf blocks as players come near.",
                                 "Set this to false and visit your land before you take the mod out of a world.",
-                                "While /dynamicleaves restore runs, bare blocks stay off even if this is true; they come back",
-                                "once the restore has finished or is stopped.")
+                                "While /dynamicleaves restore runs, bare blocks stay off even if this is true; they come back once the restore has finished or is stopped.")
                 .define("bareBlocks", walk.enabled());
         CHUNKS_PER_TICK = b.comment("The most chunks the server looks at in one tick. Most are done at a glance.")
                 .defineInRange("chunksPerTick", walk.chunksPerTick(), WalkSettings.MIN_CHUNKS, WalkSettings.MAX_CHUNKS);
-        CHANGES_PER_TICK = b.comment("The most blocks the server swaps in one tick. Every swap is sent to the players in view,",
-                                     "whose games then work out the light anew: lower this if players stutter when leaves fall.")
+        CHANGES_PER_TICK = b.comment("The most blocks the server swaps in one tick.",
+                                     "Every swap is sent to the players in view, whose games then work out the light anew: lower this if players stutter when leaves fall.")
                 .defineInRange("changesPerTick", walk.changesPerTick(), WalkSettings.MIN_CHANGES, WalkSettings.MAX_CHANGES);
         MILLIS_PER_TICK = b.comment("The most time the server spends on this in one tick, in thousandths of a second.",
                                     "A tick lasts 50.")
                 .defineInRange("millisPerTick", walk.millisPerTick(), WalkSettings.MIN_MILLIS, WalkSettings.MAX_MILLIS);
         TWIGS_BURN = b.comment("How easily fire eats a bare block. A log has 5, leaves have 30 to 60.",
-                               "0: bare blocks never burn. Fire then cannot reach the twigs and branches inside a bare crown,",
-                               "because fire only starts in open air and a bare block is not air.")
+                               "0: bare blocks never burn. Fire then cannot reach the twigs and branches inside a bare crown, because fire only starts in open air and a bare block is not air.")
                 .defineInRange("twigsBurn", DEFAULT_TWIGS_BURN, 0, MAX_FIRE_NUMBER);
         TWIGS_SPREAD_FIRE = b.comment("How easily fire starts in the open air next to a bare block. A log has 5, leaves have 30 to 60.",
                                       "0: fire does not jump along the outside of a bare crown. It can still eat its way in.")
@@ -185,29 +177,21 @@ public final class DynamicLeavesConfig {
         b.pop();
 
         b.comment("The year of the trees themselves: how the season changes what Dynamic Trees does with them.",
-                  "This is about growth and fruit, not about the leaves.")
+                  "This is about growth and fruit, not about the leaves.",
+                  "The season is each place's own, as Seasons works it out: a taiga's trees rest longer than those of plains, and where it is winter all year (snowy plains, snowy taiga, groves) trees grow in the calendar's summer only.")
          .push("trees");
-        SEASON_SOURCE = b.comment("true: Dynamic Leaves tells Dynamic Trees what the season is, so that its trees rest in winter",
-                                  "and bear fruit in its season. Where Seasons says there is no winter (deserts, jungles,",
-                                  "savannas), trees grow and bear all year, as in a game without seasons.",
-                                  "Dynamic Trees decides which mod it listens to, in its own settings file",
-                                  "(config/dynamictrees-common.toml, preferredSeasonMod): \"*\" or \"dynamicleaves\" means Dynamic Leaves.",
+        SEASON_SOURCE = b.comment("true: Dynamic Leaves tells Dynamic Trees what the season is, so that its trees rest in winter and bear fruit in its season.",
+                                  "Each place goes by its own seasons. Where there is no winter (deserts, jungles, savannas), trees grow and bear all year.",
+                                  "Dynamic Trees decides which mod it listens to (config/dynamictrees-common.toml, preferredSeasonMod): \"*\" or \"dynamicleaves\" means Dynamic Leaves.",
                                   "false: Dynamic Trees is left as it is.",
                                   "A change takes effect when the game is started again.")
                 .gameRestart()
                 .define("seasonSource", true);
         GROWTH_IN_WINTER = b.comment("true: trees grow, drop seeds and bear fruit in winter as in the rest of the year.",
-                                     "false: in winter a tree rests. Nothing grows, no seed falls from a crown by itself,",
-                                     "and fruit that still hangs withers. Only where there is a winter.",
+                                     "false: in its place's winter a tree rests: nothing grows, no seed falls from a crown by itself, and fruit that still hangs withers.",
+                                     "Only where there is a winter. Where it is winter all year, trees rest outside the calendar's summer.",
                                      "Needs \"Seasons for Dynamic Trees\" to be on (seasonSource = true).")
                 .define("growthInWinter", false);
-        LAYERED_LIMBS = b.comment("false (the default): the trees are shaped as Dynamic Trees shapes them.",
-                                  "true: oaks and birches get limbs in layers, as on a real tree: level limbs that leave the",
-                                  "trunk at many heights, each with side limbs, instead of branches that climb.",
-                                  "This goes for trees planted with new land and for trees that grow from a seed.",
-                                  "Trees that already stand keep their wood; those that still grow, grow on level.",
-                                  "Which trees: those with a file in a data pack under tree_shapes (see the README).")
-                .define("layeredLimbs", false);
         b.pop();
 
         SPEC = b.build();
@@ -264,11 +248,6 @@ public final class DynamicLeavesConfig {
     /** Whether trees grow, drop seeds and bear fruit in winter too, as the file has it now. */
     public static boolean growthInWinter() {
         return SPEC.isLoaded() && GROWTH_IN_WINTER.get();
-    }
-
-    /** Whether trees get limbs in layers, as the file has it now. */
-    public static boolean layeredLimbs() {
-        return SPEC.isLoaded() && LAYERED_LIMBS.get();
     }
 
     /** How easily fire eats a bare block, as the file has it now (the game's "flammability"). */

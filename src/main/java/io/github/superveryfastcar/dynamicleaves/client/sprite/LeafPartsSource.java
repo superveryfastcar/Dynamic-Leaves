@@ -9,7 +9,6 @@ import io.github.superveryfastcar.dynamicleaves.shape.CardPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPictures;
 import io.github.superveryfastcar.dynamicleaves.shape.PictureShares;
-import io.github.superveryfastcar.seasons.api.client.SeasonsClientApi;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
@@ -44,9 +43,9 @@ import net.neoforged.neoforge.client.event.RegisterSpriteSourceTypesEvent;
  * A resource pack that changes a leaf texture therefore changes all of
  * them with it, and nothing has to be drawn by hand.
  *
- * <p>The thinned pictures are handed to the game through Seasons
- * ({@link SeasonsClientApi#leafSprite}), so that their smaller copies for
- * far away keep their few leaves and do not fade to nothing.</p>
+ * <p>The thinned pictures are handed to the game as
+ * {@link CoverageKeepingContents}, so that their smaller copies for far
+ * away keep their few leaves and do not fade to nothing.</p>
  *
  * <h2>How to list a texture</h2>
  * In a file {@code assets/minecraft/atlases/blocks.json} (of this mod, of
@@ -56,10 +55,7 @@ import net.neoforged.neoforge.client.event.RegisterSpriteSourceTypesEvent;
  *     {"texture": "minecraft:block/oak_leaves"}
  * ]}]}
  * </pre>
- * {@code texture} is the leaf texture. (Up to version 0.4 an entry also
- * named a set of flat twig pictures, {@code "twigs"}. Twigs are small
- * branches in the tree's own bark now and need no pictures; a file that
- * still names some is read as before and the name is not used.)
+ * {@code texture} is the leaf texture.
  *
  * <p>Next to {@code leaves}, a source may carry {@code "pictures"}: the
  * numbers the pictures of the year are made by ({@link PictureShares}),
@@ -231,7 +227,7 @@ public record LeafPartsSource(List<Leaves> leaves, PictureShares pictures) imple
                     return new SpriteContents(name, new FrameSize(madeSize, madeSize), picture, ResourceMetadata.EMPTY);
                 }
                 // Few scattered leaves: the smaller copies for far away must keep them.
-                return SeasonsClientApi.leafSprite(name, picture);
+                return new CoverageKeepingContents(name, picture);
             } catch (IOException | RuntimeException e) {
                 DynamicLeaves.LOGGER.error("Dynamic Leaves: could not make the leaf picture {} from {}", name, texture, e);
                 return null;

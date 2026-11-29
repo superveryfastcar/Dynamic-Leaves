@@ -62,6 +62,5 @@
   "dynamicleaves.configuration.trees": "Trees through the year",
   "dynamicleaves.configuration.seasonSource": "Seasons for Dynamic Trees",
   "dynamicleaves.configuration.growthInWinter": "Trees grow in winter too",
-  "dynamicleaves.configuration.layeredLimbs": "Limbs in layers",
   "block.dynamicleaves.bare_leaves": "Bare Twigs"
 }

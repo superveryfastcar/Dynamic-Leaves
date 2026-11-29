@@ -4,10 +4,15 @@ import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.calendar.api.Season;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.util.PosHash;
+import io.github.superveryfastcar.seasons.api.SeasonsApi;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
@@ -17,12 +22,13 @@ import net.minecraft.world.level.block.Blocks;
  *
  * <h2>The rule</h2>
  * <ul>
- *   <li><b>The year.</b> Leaves fall in a window at the end of autumn and
- *       come back in a window at the start of spring
- *       ({@link SeasonSettings#fallDays}, {@link SeasonSettings#returnDays}).
- *       Between spring's window and autumn's every spot is in full leaf,
- *       and from the end of autumn to the start of spring every spot is
- *       bare.</li>
+ *   <li><b>The place.</b> Every biome has its own leaf year, made from its
+ *       own seasons ({@link LeafYear}, {@link LeafYears}): its leaves fall
+ *       in a window at the end of its local autumn, it is bare through its
+ *       local winter, and the leaves come back in a window at the start of
+ *       its local spring. At a step each biome stands somewhere in its own
+ *       year ({@link #moment}): in full leaf, bare, or some way into one of
+ *       the two windows. Biomes without a winter keep their leaves.</li>
  *   <li><b>The tree.</b> Inside a window each tree takes its own stretch
  *       ({@link SeasonSettings#treeDays}). It starts later by the day its
  *       kind starts on ({@link LeafSchedule#startDay}) plus a delay that
@@ -31,12 +37,12 @@ import net.minecraft.world.level.block.Blocks;
  *       window is cut short, so every tree is done when the window ends.</li>
  *   <li><b>The spot.</b> Inside the tree's stretch each leaf spot has its
  *       turn, by how deep it sits in the crown and a little scatter
- *       ({@link TreeOrder}, {@link SeasonSettings#depthWeight}), and takes
- *       a share of the stretch for its own change
- *       ({@link SeasonSettings#spotShare}). In autumn it goes FULL, THIN,
- *       THINNER, LAST, BARE. In spring the tree first shows buds on all its
- *       spots ({@link SeasonSettings#budDays}); then each spot goes BUDS,
- *       FIRST, HALF, FULL, those at the twigs first.</li>
+ *       ({@link SeasonSettings#depthWeight}), and takes a share of the
+ *       stretch for its own change ({@link SeasonSettings#spotShare}). In
+ *       autumn it goes FULL, THIN, THINNER, LAST, BARE, the far edge of the
+ *       crown first. In spring the tree first shows buds on all its spots
+ *       ({@link SeasonSettings#budDays}); then each spot goes BUDS, FIRST,
+ *       HALF, FULL, those at the twigs first.</li>
  * </ul>
  *
  * <h2>Time</h2>
@@ -48,13 +54,10 @@ import net.minecraft.world.level.block.Blocks;
  *
  * <h2>The same everywhere</h2>
  * The rule is whole-number arithmetic on the settings, the season lengths,
- * the step and the position. A server and every player's game get the same
- * answer, and so does any thread. A clock never changes once made; a new
- * step means a new clock.
- *
- * <p>The rule does not know biomes. Where there is no winter, trees keep
- * their leaves; the caller asks for that first and does not call
- * {@link #stage} there.</p>
+ * the places' years, the step and the position. A server and every
+ * player's game get the same answer, and so does any thread. A clock
+ * never changes once made; a new step means a new clock. Where each biome
+ * stands is worked out once, when the clock is made.
  */
 public final class LeafClock {
 
@@ -68,28 +71,25 @@ public final class LeafClock {
     private static final long SHIFT_SALT = 0x4C65_6166_5368_6966L;
     private static final long SPOT_SALT = 0x4C65_6166_5370_6F74L;
 
-    /** Which part of the year a step lies in. */
-    private enum Phase {
-        /** Spring's window: leaves come back. */
-        RETURN,
-        /** From the end of spring's window to the start of autumn's: full leaf. */
-        FULL,
-        /** Autumn's window: leaves fall. */
-        FALL,
-        /** From the end of autumn to the start of spring: bare. */
-        BARE
-    }
-
+    private final LeafYears years;
     private final SeasonSettings settings;
     private final CalendarRules rules;
     private final long step;
-    private final Phase phase;
 
-    /** Units since the current window opened (only in a window). */
-    private final long into;
+    /** Units since the first moment of the calendar's spring. */
+    private final long sinceSpring;
 
-    /** The length of the current window in units (only in a window). */
-    private final long window;
+    /** Where each leaf year of {@link #years} stands at this step, in the order of {@link LeafYears#all}. */
+    private final LeafMoment[] moments;
+
+    /** Where every biome with a winter stands, or null if they all go by the calendar's year. Never changed. */
+    @Nullable
+    private final Map<Biome, LeafMoment> byBiome;
+
+    /** Whether every place is in full leaf, whether every place with a winter is bare, whether leaves fall anywhere. */
+    private final boolean allFull;
+    private final boolean allBare;
+    private final boolean falling;
 
     /** A day, a tree's stretch, the buds' part of it and the longest delay, in units. */
     private final long dayUnits;
@@ -105,9 +105,10 @@ public final class LeafClock {
     private final Block[] kindBlocks;
     private final LeafSchedule[] kindSchedules;
 
-    private LeafClock(SeasonSettings settings, CalendarRules rules, long step) {
-        this.settings = settings;
-        this.rules = rules;
+    private LeafClock(LeafYears years, long step) {
+        this.years = years;
+        this.settings = years.settings();
+        this.rules = years.rules();
         this.step = step;
         int stepsPerDay = settings.stepsPerDay();
         this.dayUnits = (long) stepsPerDay * UNIT;
@@ -120,34 +121,42 @@ public final class LeafClock {
         // Where the step lies, counted from the first day of spring.
         long yearSteps = (long) rules.yearLength() * stepsPerDay;
         long springStart = (long) (rules.firstDayOfYear(Season.SPRING) - 1) * stepsPerDay;
-        long sinceSpring = Math.floorMod(step - springStart, yearSteps) * UNIT;
-        int spring = rules.seasonLength(Season.SPRING);
-        int autumn = rules.seasonLength(Season.AUTUMN);
-        long returnEnd = Math.min(units(settings.returnDays()), spring * dayUnits);
-        long fallEnd = (long) (spring + rules.seasonLength(Season.SUMMER) + autumn) * dayUnits;
-        long fallStart = fallEnd - Math.min(units(settings.fallDays()), autumn * dayUnits);
+        this.sinceSpring = Math.floorMod(step - springStart, yearSteps) * UNIT;
 
-        if (!settings.enabled()) {
-            this.phase = Phase.FULL;
-            this.into = 0;
-            this.window = 0;
-        } else if (sinceSpring < returnEnd) {
-            this.phase = Phase.RETURN;
-            this.into = sinceSpring;
-            this.window = returnEnd;
-        } else if (sinceSpring < fallStart) {
-            this.phase = Phase.FULL;
-            this.into = 0;
-            this.window = 0;
-        } else if (sinceSpring < fallEnd) {
-            this.phase = Phase.FALL;
-            this.into = sinceSpring - fallStart;
-            this.window = fallEnd - fallStart;
-        } else {
-            this.phase = Phase.BARE;
-            this.into = 0;
-            this.window = 0;
+        // Where every leaf year stands now; the biomes share these.
+        List<LeafYear> all = years.all();
+        this.moments = new LeafMoment[all.size()];
+        Map<LeafYear, LeafMoment> byYear = new IdentityHashMap<>();
+        for (int i = 0; i < moments.length; i++) {
+            moments[i] = all.get(i).momentAt(sinceSpring);
+            byYear.put(all.get(i), moments[i]);
         }
+        Map<Biome, LeafYear> yearOfBiome = years.byBiome();
+        boolean full = true;
+        boolean bare = true;
+        boolean fall = false;
+        if (yearOfBiome == null) {
+            this.byBiome = null;
+            LeafMoment calendar = moments[0];
+            full = calendar.full();
+            bare = calendar.bare();
+            fall = calendar.falling();
+        } else {
+            Map<Biome, LeafMoment> map = new IdentityHashMap<>(yearOfBiome.size() * 2);
+            for (Map.Entry<Biome, LeafYear> entry : yearOfBiome.entrySet()) {
+                LeafMoment moment = byYear.get(entry.getValue());
+                map.put(entry.getKey(), moment);
+                full &= moment.full();
+                bare &= moment.bare();
+                fall |= moment.falling();
+            }
+            this.byBiome = map;
+            // Without any biome that has a winter, nothing is ever bare.
+            bare &= !map.isEmpty();
+        }
+        this.allFull = full;
+        this.allBare = bare;
+        this.falling = fall;
 
         // The leaf blocks named in the settings that the game knows, each
         // followed by its bare block if it has one: a spot keeps its
@@ -161,20 +170,34 @@ public final class LeafClock {
                 blocks[count] = block;
                 schedules[count] = kind.getValue();
                 count++;
-                Block bare = Twins.bareOf(block);
-                if (bare != null) {
-                    blocks[count] = bare;
+                Block bareBlock = Twins.bareOf(block);
+                if (bareBlock != null) {
+                    blocks[count] = bareBlock;
                     schedules[count] = kind.getValue();
                     count++;
                 }
             }
         }
-        this.kindBlocks = java.util.Arrays.copyOf(blocks, count);
-        this.kindSchedules = java.util.Arrays.copyOf(schedules, count);
+        this.kindBlocks = Arrays.copyOf(blocks, count);
+        this.kindSchedules = Arrays.copyOf(schedules, count);
     }
 
     /**
-     * The clock for one step of the year.
+     * The clock for one step of the year, by the places' own leaf years.
+     *
+     * @param years the leaf years of the side
+     * @param step  the step of the year, from {@link #stepOf}; any whole
+     *              number, the year wraps around
+     */
+    public static LeafClock of(LeafYears years, long step) {
+        return new LeafClock(years, step);
+    }
+
+    /**
+     * The clock for one step of the year by the calendar alone: every
+     * place with a winter goes by the calendar's year
+     * ({@link LeafYears#calendar}). For tests, and the rule of Dynamic
+     * Leaves before 0.8.0.
      *
      * @param settings the rules of the leaf calendar
      * @param rules    the Calendar mod's season lengths
@@ -182,7 +205,7 @@ public final class LeafClock {
      *                 number, the year wraps around
      */
     public static LeafClock of(SeasonSettings settings, CalendarRules rules, long step) {
-        return new LeafClock(settings, rules, step);
+        return new LeafClock(LeafYears.calendar(settings, rules), step);
     }
 
     /**
@@ -197,6 +220,11 @@ public final class LeafClock {
         int stepsPerDay = settings.stepsPerDay();
         int stepOfDay = Math.min(stepsPerDay - 1, Math.max(0, tickOfDay) * stepsPerDay / CalendarRules.TICKS_PER_DAY);
         return (long) (dayOfYear - 1) * stepsPerDay + stepOfDay;
+    }
+
+    /** The leaf years this clock reads. */
+    public LeafYears years() {
+        return years;
     }
 
     /** The rules this clock was made from. */
@@ -214,42 +242,69 @@ public final class LeafClock {
         return step;
     }
 
-    /** Whether every leaf spot is in full leaf at this step: summer, or shedding is switched off. */
-    public boolean allFull() {
-        return phase == Phase.FULL;
+    /**
+     * Where a biome stands in its leaf year at this step.
+     *
+     * @param biome a biome of the side the leaf years were made for
+     * @return its moment, or null if it has no winter (its trees keep their leaves)
+     */
+    @Nullable
+    public LeafMoment moment(Biome biome) {
+        if (byBiome == null) {
+            return SeasonsApi.hasWinter(biome) ? moments[0] : null;
+        }
+        return byBiome.get(biome);
+    }
+
+    /** Where a place whose seasons are the calendar's stands at this step. */
+    public LeafMoment calendarMoment() {
+        return moments[0];
     }
 
     /**
-     * Whether leaves are falling at this step: the step lies in autumn's
-     * window. Spots of a tree whose turn has not come are still in full
-     * leaf, and those that are done are bare; this says only that
-     * somewhere leaves are coming down.
+     * Whether every leaf spot everywhere is in full leaf at this step: the
+     * summer of every place, or shedding is switched off.
      */
-    public boolean falling() {
-        return phase == Phase.FALL;
+    public boolean allFull() {
+        return allFull;
     }
 
-    /** Whether every leaf spot of a tree that sheds is bare at this step: winter. */
+    /**
+     * Whether leaves are falling somewhere at this step: some place is in
+     * the window at the end of its autumn. Spots of a tree whose turn has
+     * not come are still in full leaf, and those that are done are bare;
+     * this says only that somewhere leaves are coming down.
+     */
+    public boolean falling() {
+        return falling;
+    }
+
+    /** Whether every leaf spot of a tree that sheds is bare at this step, in every place with a winter. */
     public boolean allBare() {
-        return phase == Phase.BARE;
+        return allBare;
     }
 
     /**
      * Whether a step from this clock to another can change what any leaf
-     * spot shows. False only when both lie in the same quiet part of the
-     * year (both in summer, or both in winter) under the same rules.
+     * spot shows. False only when every place lies in the same quiet part
+     * of its year (in full leaf, or bare) at both, under the same rules
+     * and the same leaf years.
      */
     public boolean looksDifferentFrom(@Nullable LeafClock other) {
         if (other == null) {
-            return phase != Phase.FULL;
+            return !allFull;
         }
-        if (!settings.equals(other.settings) || !rules.equals(other.rules)) {
+        if (!years.sameAs(other.years)) {
             return true;
         }
-        if (phase != other.phase) {
-            return true;
+        for (int i = 0; i < moments.length; i++) {
+            LeafMoment mine = moments[i];
+            LeafMoment theirs = other.moments[i];
+            if (mine.phase() != theirs.phase() || mine.changing() && step != other.step) {
+                return true;
+            }
         }
-        return (phase == Phase.FALL || phase == Phase.RETURN) && step != other.step;
+        return false;
     }
 
     /**
@@ -275,8 +330,10 @@ public final class LeafClock {
     }
 
     /**
-     * What a leaf spot shows at this step, in a place that has a winter.
+     * What a leaf spot shows at this step.
      *
+     * @param moment   where the spot's place stands in its year
+     *                 ({@link #moment} of its biome)
      * @param schedule the schedule of the spot's kind of leaves
      * @param x        the leaf block's position
      * @param y        the leaf block's position
@@ -286,21 +343,23 @@ public final class LeafClock {
      *                 the crown, higher toward the twig
      * @return the stage
      */
-    public LeafStage stage(LeafSchedule schedule, int x, int y, int z, int depth) {
-        switch (phase) {
+    public LeafStage stage(LeafMoment moment, LeafSchedule schedule, int x, int y, int z, int depth) {
+        switch (moment.phase()) {
             case FULL:
                 return LeafStage.FULL;
             case BARE:
                 return LeafStage.BARE;
             case FALL: {
+                long window = moment.window();
                 long begin = begin(schedule, x, z);
-                long span = span(begin);
-                long since = into - Math.min(begin, window - span);
+                long span = span(begin, window);
+                long since = moment.into() - Math.min(begin, window - span);
                 if (since <= 0) {
                     return LeafStage.FULL;
                 }
                 int tree = (int) Math.min(WHOLE, since * WHOLE / span);
-                int spot = spot(tree, order(schedule.order() == TreeOrder.INSIDE_OUT, depth, x, y, z));
+                // The far edge of the crown goes first, the last leaves hang on at the twigs.
+                int spot = spot(tree, order(false, depth, x, y, z));
                 if (spot <= 0) {
                     return LeafStage.FULL;
                 }
@@ -314,9 +373,10 @@ public final class LeafClock {
             }
             case RETURN:
             default: {
+                long window = moment.window();
                 long begin = begin(schedule, x, z);
-                long span = span(begin);
-                long since = into - Math.min(begin, window - span);
+                long span = span(begin, window);
+                long since = moment.into() - Math.min(begin, window - span);
                 if (since < 0) {
                     return LeafStage.BARE;
                 }
@@ -352,7 +412,7 @@ public final class LeafClock {
      * left of the window after its start, but never less than a step (or
      * the whole window, if that is shorter).
      */
-    private long span(long begin) {
+    private long span(long begin, long window) {
         long left = window - begin;
         long span = Math.min(treeSpan, Math.max(left, UNIT));
         return Math.max(1, Math.min(span, window));
@@ -362,8 +422,9 @@ public final class LeafClock {
      * A spot's turn inside its tree's stretch: 0 for the first spots, just
      * under {@link #WHOLE} for the last.
      *
-     * @param twigFirst true if the spots right at the twigs go first,
-     *                  false if the far edge of the crown goes first
+     * @param twigFirst true if the spots right at the twigs go first (the
+     *                  leaves of spring), false if the far edge of the
+     *                  crown goes first (the fall of autumn)
      */
     private int order(boolean twigFirst, int depth, int x, int y, int z) {
         int deepest = settings.deepest();
@@ -399,7 +460,7 @@ public final class LeafClock {
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof LeafClock clock && step == clock.step && settings.equals(clock.settings) && rules.equals(clock.rules);
+        return other instanceof LeafClock clock && step == clock.step && years.sameAs(clock.years);
     }
 
     @Override
@@ -409,6 +470,9 @@ public final class LeafClock {
 
     @Override
     public String toString() {
-        return "LeafClock[step " + step + ", " + phase + (window > 0 ? ", " + into + " of " + window : "") + "]";
+        LeafMoment calendar = moments[0];
+        return "LeafClock[step " + step + (years.byCalendar() ? ", by the calendar" : ", " + (moments.length - 1) + " leaf years")
+                + ", calendar's year " + calendar.phase()
+                + (calendar.changing() ? " " + calendar.into() + " of " + calendar.window() : "") + "]";
     }
 }

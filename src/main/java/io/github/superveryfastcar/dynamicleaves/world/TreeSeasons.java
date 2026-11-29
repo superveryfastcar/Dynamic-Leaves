@@ -11,6 +11,8 @@ import io.github.superveryfastcar.calendar.api.CalendarDate;
 import io.github.superveryfastcar.calendar.api.Season;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeavesConfig;
+import io.github.superveryfastcar.seasons.api.PlaceYear;
+import io.github.superveryfastcar.seasons.api.PlaceYears;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -18,62 +20,81 @@ import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.biome.Biome;
-import net.neoforged.fml.ModList;
 
 /**
  * Tells Dynamic Trees what the season is, so that its trees rest in
- * winter and bear fruit in its season.
+ * winter and bear fruit in their season. The season is each place's own,
+ * as Seasons works it out, the same one the leaves go by.
  *
  * <h2>What Dynamic Trees asks</h2>
  * Dynamic Trees has one place where a season mod signs in. Whoever is
  * signed in is asked, for a place in the world:
  * <ul>
  *   <li><b>The season</b> as a number from 0 to 4: 0 at the start of
- *       spring, 1 at the start of summer, 2 of autumn, 3 of winter. Taken
- *       here from the Calendar mod, the same date everything else in the
- *       pack goes by.</li>
+ *       spring, 1 at the start of summer, 2 of autumn, 3 of winter.</li>
  *   <li><b>The climate</b> of the place: whether it has seasons at all,
- *       and if so, whether it is a cold one. Taken here from Seasons,
- *       which decides where there is a winter
- *       ({@link SeasonsApi#hasWinter}), and from the biome's own
- *       temperature.</li>
+ *       and what kind of year it has.</li>
  *   <li><b>Three factors</b>, each from 0 to 1: how fast trees grow, how
  *       readily they drop seeds, and how readily they bear fruit. A
  *       factor of 0 means a tree does not grow, drop or bear at all.</li>
  * </ul>
  *
  * <h2>The answers</h2>
+ * Every place goes by its own year from Seasons ({@link PlaceYear}): the
+ * year cut into the place's local spring, summer, autumn and winter, which
+ * may be longer or shorter than the calendar's seasons and need not come
+ * at the same time. A taiga's winter is long, a beach has none. The rule
+ * itself is {@link #place}:
  * <ul>
- *   <li><b>Where there is no winter</b> (deserts, jungles, savannas, and
- *       every world but the Overworld) the place has no seasons: all
- *       three factors are 1 all year, as in a game without any season
- *       mod. Those trees keep their leaves too.</li>
- *   <li><b>In winter</b>, where there is one, all three factors are 0:
- *       a tree that rests, rests. Nothing grows, no seed falls from a
- *       crown by itself, and fruit that still hangs withers (Dynamic
- *       Trees takes fruit away once it is well out of its season). The
- *       setting {@code growthInWinter} switches this off, and then the
- *       year's own curve stands below.</li>
+ *   <li><b>Where there is no winter</b> ({@link SeasonsApi#hasWinter} false:
+ *       deserts, jungles, savannas, and every world but the Overworld), and
+ *       where it is summer all year, the place has no seasons: all three
+ *       factors are 1 all year and there is no season number, as in a game
+ *       without any season mod. Those trees keep their leaves too.</li>
+ *   <li><b>Everywhere else</b> the season number is the place's own: the
+ *       number of the local season it is in, plus how far through that
+ *       stretch of its year it is. In plains, whose seasons are the
+ *       calendar's, that is the calendar's own number.</li>
+ *   <li><b>In its local winter</b> a tree rests: all three factors are 0.
+ *       Nothing grows, no seed falls from a crown by itself, and fruit that
+ *       still hangs withers (Dynamic Trees takes fruit away once it is well
+ *       out of its season). A place without a local winter (a beach) never
+ *       rests.</li>
+ *   <li><b>Where it is winter all year</b> (snowy plains, snowy taiga,
+ *       groves) trees grow in the calendar's summer and rest the rest of
+ *       the year (coolcritter22, 2026-11-29); there the season number is
+ *       the calendar's.</li>
  *   <li><b>In the rest of the year</b> the factors are the ones Dynamic
  *       Trees itself works out from the season number
- *       ({@link ActiveSeasonGrowthCalculator}, its own curves): growth
- *       picks up through spring, is at its highest through summer and
- *       falls off through autumn; seeds come mostly in late summer and
- *       early autumn; fruit follows the growth. They are used as they
- *       are, so a tree pack that moves a tree's fruit to another part of
- *       the year keeps working.</li>
+ *       ({@link ActiveSeasonGrowthCalculator}, its curves for a temperate
+ *       year): growth picks up through spring, is at its highest through
+ *       summer and falls off through autumn; seeds come mostly in late
+ *       summer and early autumn; fruit follows the growth. They are used
+ *       as they are, so a tree pack that moves a tree's fruit to another
+ *       part of the year keeps working.</li>
  * </ul>
+ * The setting {@code growthInWinter} switches the rest off; then the curves
+ * stand all year. Where Seasons has no year for a place that has a winter
+ * (a biome without a climate, or while a player's game has not had the
+ * years from the server yet), it goes by the calendar's seasons.
+ *
+ * <p>Dynamic Trees' cold climate is not used: it shortens the year of
+ * growth inside the calendar's year, and a cold place's own year is
+ * already short, with a long local winter.</p>
  *
  * <h2>Signing in</h2>
  * Dynamic Trees picks its season source when it reads its own settings
  * file, by the setting {@code preferredSeasonMod} in
  * {@code config/dynamictrees-common.toml}:
  * <ul>
- *   <li>{@code "*"} (the default) or {@code "dynamicleaves"}: Dynamic Leaves signs in
- *       ({@link #install}), before any other season mod that may be
- *       installed, and says so in the log
- *       ({@link #otherSeasonMod} says why).</li>
+ *   <li>{@code "*"} (the default) or {@code "dynamicleaves"}: Dynamic Leaves
+ *       signs in ({@link #install}), before any other season mod Dynamic
+ *       Trees may know. With {@code "*"} Dynamic Trees would take whichever
+ *       signed in first, a matter of the order the mods are loaded in; the
+ *       leaves go by the same years as this, and a tree that rested by
+ *       another mod's reckoning would stand bare at the wrong time.</li>
  *   <li>another mod id: that mod's source is left in place, and Dynamic Leaves
  *       says so in the log once.</li>
  *   <li>{@code "!"}: seasons are switched off in Dynamic Trees, and
@@ -83,13 +104,13 @@ import net.neoforged.fml.ModList;
  * keeps it out of this altogether.
  *
  * <h2>Thread rule</h2>
- * Every answer is worked out from the date and the biome when it is
- * asked, and nothing is stored, so any thread may ask. Dynamic Trees
- * asks while it makes new land, on its worker threads, and in the
+ * Every answer is worked out from the date, the biome and Seasons' years
+ * when it is asked, and nothing is stored, so any thread may ask. Dynamic
+ * Trees asks while it makes new land, on its worker threads, and in the
  * players' games (the hint on a seed tells which season its tree bears
  * in). A worker thread never makes the server's thread do work for it:
  * see {@link #biomeAt} for how the biome is read away from the server's
- * own thread.
+ * own thread. Seasons' years may be read from any thread.
  */
 public final class TreeSeasons implements SeasonManager {
 
@@ -105,14 +126,15 @@ public final class TreeSeasons implements SeasonManager {
     /** Dynamic Trees' value of {@code preferredSeasonMod} that means "no seasons". */
     private static final String NONE = "!";
 
-    /** The biome temperature below which a place with a winter counts as a cold one. Dynamic Trees' own line. */
-    private static final float COLD = 0.2F;
-
     /** The season number winter starts at, on Dynamic Trees' scale. */
     private static final float WINTER_START = 3.0F;
 
-    /** The season mods Dynamic Trees brings a season source of itself (see {@link #otherSeasonMod}). */
-    private static final String[] OTHER_SEASON_MODS = { "sereneseasons" };
+    /** The season numbers the calendar's summer runs between, on Dynamic Trees' scale. */
+    private static final float SUMMER_START = 1.0F;
+    private static final float SUMMER_END = 2.0F;
+
+    /** The highest number within one season: a season's number plus this is the last moment of it. */
+    private static final float LAST = 0.999F;
 
     /** What was last said in the log about signing in, so that it is said once and not every time. */
     @Nullable
@@ -162,38 +184,9 @@ public final class TreeSeasons implements SeasonManager {
         if (!(SeasonCompatibilityHandler.getSeasonManager() instanceof TreeSeasons)) {
             SeasonCompatibilityHandler.setSeasonManager(new TreeSeasons());
         }
-        String other = ANY.equals(preferred) ? otherSeasonMod() : null;
-        say("Dynamic Leaves tells Dynamic Trees the season: its trees rest in winter"
+        say("Dynamic Leaves tells Dynamic Trees the season of each place: its trees rest in their place's winter"
                 + (DynamicLeavesConfig.growthInWinter() ? " (switched off: growthInWinter)" : "")
-                + " and bear fruit in season."
-                + (other == null ? "" : " It is used before \"" + other + "\", which is installed too, because"
-                        + " the leaves of those trees go by this same date; to have \"" + other + "\" tell Dynamic"
-                        + " Trees the season instead, set preferredSeasonMod = \"" + other + "\" in"
-                        + " config/dynamictrees-common.toml."));
-    }
-
-    /**
-     * Another season mod that Dynamic Trees knows how to take its season
-     * from, if one is installed, or null. Only used to say in the log
-     * that Dynamic Leaves is being used before it, and how to change that.
-     *
-     * <p>Dynamic Trees brings one of these with it
-     * ({@code SeasonCompatibilityHandler.registerBuiltInSeasonManagers}),
-     * and with {@code preferredSeasonMod = "*"} it would pick whichever
-     * signed in first, which is a matter of the order the mods happen to
-     * be loaded in. Dynamic Leaves does not leave that to chance: the leaves of
-     * the trees go by the Calendar date, and a tree that rested by
-     * another mod's reckoning would stand bare in the wrong week. A
-     * player who wants the other mod says so by name.</p>
-     */
-    @Nullable
-    private static String otherSeasonMod() {
-        for (String id : OTHER_SEASON_MODS) {
-            if (ModList.get().isLoaded(id)) {
-                return id;
-            }
-        }
-        return null;
+                + " and bear fruit in season.");
     }
 
     /**
@@ -219,31 +212,143 @@ public final class TreeSeasons implements SeasonManager {
     }
 
     // ------------------------------------------------------------------
-    // The season
+    // The rule, as arithmetic
     // ------------------------------------------------------------------
 
     /**
-     * The season of a world as Dynamic Trees counts it: 0 at the start of
-     * spring, 1 of summer, 2 of autumn, 3 of winter, and up to just
-     * under 4 at the end of winter. Within a season it moves on evenly,
-     * however long that season is.
+     * Where a place stands in its year at a moment, as Dynamic Trees is
+     * told it.
      *
-     * @param level any world, on a server or in a player's game
-     * @param pos   not used: the whole world has one date
+     * @param climate {@link ClimateZoneType#NONE} where the place has no
+     *                seasons, else {@link ClimateZoneType#TEMPERATE}
+     * @param season  the season number of the place, 0 to just under
+     *                {@value #SEASONS} (meaningless where it has no seasons)
+     * @param winter  whether the place is in its local winter
+     * @param resting whether its trees rest now (unless the setting
+     *                {@code growthInWinter} says otherwise): in its local
+     *                winter, or where it is winter all year, outside the
+     *                calendar's summer
      */
-    @Override
-    public Float getSeasonValue(Level level, BlockPos pos) {
-        return seasonValue(level);
+    public record Place(ClimateZoneType climate, float season, boolean winter, boolean resting) {
+
+        /** A place without seasons: its trees grow and bear all year. */
+        public static final Place WITHOUT_SEASONS = new Place(ClimateZoneType.NONE, 0.0F, false, false);
+
+        /** Whether the place has seasons at all. */
+        public boolean hasSeasons() {
+            return climate != ClimateZoneType.NONE;
+        }
     }
 
     /**
-     * {@link #getSeasonValue} without the unused position: the season of
-     * the world from the Calendar mod, on Dynamic Trees' scale. The two
-     * mods count the seasons in the same order ({@link Season}), so the
-     * season's own number is the whole part and how far it has gone is
-     * the rest.
+     * Where a place stands in its year: the whole rule (see the class
+     * notes), without a world, so that it can be checked as it is.
+     *
+     * @param hasWinter whether Seasons says the place has a winter
+     *                  ({@link SeasonsApi#hasWinter})
+     * @param year      the place's own year from Seasons, or null to go
+     *                  by the calendar's seasons
+     * @param calendar  the calendar's season number ({@link #calendarValue}),
+     *                  0 to just under {@value #SEASONS}
      */
-    public static float seasonValue(Level level) {
+    public static Place place(boolean hasWinter, @Nullable PlaceYear year, float calendar) {
+        if (!hasWinter) {
+            return Place.WITHOUT_SEASONS;
+        }
+        float now = wrap(calendar);
+        if (year == null) {
+            // The calendar's seasons.
+            boolean winter = isWinter(now);
+            return new Place(ClimateZoneType.TEMPERATE, now, winter, winter);
+        }
+        if (year.oneSeason()) {
+            if (year.stretches().get(0).season() != Season.WINTER) {
+                // Summer all year: no seasons to speak of.
+                return Place.WITHOUT_SEASONS;
+            }
+            // Winter all year: the trees grow in the calendar's summer.
+            return new Place(ClimateZoneType.TEMPERATE, now, true, now < SUMMER_START || now >= SUMMER_END);
+        }
+        // The stretch of the place's year the moment lies in, on the year's
+        // phase, where every calendar season is a quarter.
+        double phase = now / SEASONS;
+        PlaceYear.Stretch stretch = year.stretches().get(year.indexAt(phase));
+        double into = (phase - stretch.start()) - Math.floor(phase - stretch.start());
+        float through = (float) Math.min(LAST, Math.max(0.0, into / stretch.length()));
+        boolean winter = stretch.season() == Season.WINTER;
+        return new Place(ClimateZoneType.TEMPERATE, stretch.season().ordinal() + through, winter, winter);
+    }
+
+    /**
+     * Whether a place has seasons, from its winter and its year alone
+     * (what {@link #place} would say at any moment).
+     */
+    public static ClimateZoneType climate(boolean hasWinter, @Nullable PlaceYear year) {
+        if (!hasWinter || year != null && year.oneSeason() && year.stretches().get(0).season() != Season.WINTER) {
+            return ClimateZoneType.NONE;
+        }
+        return ClimateZoneType.TEMPERATE;
+    }
+
+    /**
+     * One of the three factors, as plain arithmetic: 1 where there are no
+     * seasons, 0 where trees rest, else Dynamic Trees' own curve of the
+     * year at the place's season number.
+     *
+     * @param which          which of the three factors
+     * @param place          where the place stands in its year ({@link #place})
+     * @param growthInWinter the setting: whether trees grow in winter too
+     * @param offset         how far this kind of tree's year is shifted
+     *                       against the place's, in seasons (a tree pack
+     *                       may set this)
+     * @return the factor, 0 to 1
+     */
+    public static float factor(Factor which, Place place, boolean growthInWinter, float offset) {
+        if (!place.hasSeasons()) {
+            return 1.0F;
+        }
+        if (!growthInWinter && place.resting()) {
+            return 0.0F;
+        }
+        float shifted = wrap(place.season() + offset);
+        return switch (which) {
+            case GROWTH -> CURVES.calcGrowthRate(shifted, place.climate());
+            case SEEDS -> CURVES.calcSeedDropRate(shifted, place.climate());
+            case FRUIT -> CURVES.calcFruitProductionRate(shifted, place.climate());
+        };
+    }
+
+    /** A season number brought back into the year, 0 to just under {@value #SEASONS}. */
+    public static float wrap(float season) {
+        float value = season % SEASONS;
+        return value < 0.0F ? value + SEASONS : value;
+    }
+
+    /**
+     * Whether a season number is in winter. The shift of a kind of tree
+     * does not count here: a tree rests when its place is in winter, and
+     * its shift only moves the curves of the rest of the year.
+     */
+    public static boolean isWinter(float season) {
+        return wrap(season) >= WINTER_START;
+    }
+
+    // ------------------------------------------------------------------
+    // The rule, in a world
+    // ------------------------------------------------------------------
+
+    /**
+     * The calendar's season as Dynamic Trees counts it: 0 at the start of
+     * spring, 1 of summer, 2 of autumn, 3 of winter, and up to just under
+     * 4 at the end of winter. Within a season it moves on evenly, however
+     * long that season is. The two mods count the seasons in the same order
+     * ({@link Season}), so the season's own number is the whole part and
+     * how far it has gone is the rest. Divided by 4 it is the year's phase
+     * that Seasons measures its places' years in.
+     *
+     * @param level any world, on a server or in a player's game
+     */
+    public static float calendarValue(LevelReader level) {
         Calendar calendar = Calendar.of(level);
         // The date is taken once and the time of day once, and the
         // answer is worked out from those two. Asking the calendar for
@@ -253,24 +358,58 @@ public final class TreeSeasons implements SeasonManager {
         // progress.
         CalendarDate date = calendar.date();
         double intoSeason = (date.dayOfSeason() - 1 + calendar.dayProgress()) / Math.max(1, date.seasonLength());
-        return date.season().ordinal() + (float) Math.min(0.999, Math.max(0.0, intoSeason));
+        return date.season().ordinal() + (float) Math.min(LAST, Math.max(0.0, intoSeason));
     }
 
     /**
-     * Where a place stands in the year:
+     * Where a place of a world stands in its year right now.
+     *
+     * @param level the world
+     * @param pos   the foot of the tree
+     */
+    public static Place placeAt(Level level, BlockPos pos) {
+        Biome biome = biomeAt(level, pos);
+        if (biome == null || !SeasonsApi.hasWinter(biome)) {
+            return Place.WITHOUT_SEASONS;
+        }
+        return place(true, yearOf(level, biome), calendarValue(level));
+    }
+
+    /**
+     * The year Seasons has for a biome on the side of a world, or null if
+     * it has none (no climate) or its years are not known yet.
+     */
+    @Nullable
+    private static PlaceYear yearOf(LevelReader level, Biome biome) {
+        PlaceYears years = SeasonsApi.placeYears(level);
+        return years == null ? null : years.of(biome);
+    }
+
+    /**
+     * The season of a place as Dynamic Trees counts it (see
+     * {@link #place}), or null where there are no seasons.
+     *
+     * @param level any world, on a server or in a player's game
+     * @param pos   the place
+     */
+    @Override
+    public Float getSeasonValue(Level level, BlockPos pos) {
+        Place place = placeAt(level, pos);
+        return place.hasSeasons() ? place.season() : null;
+    }
+
+    /**
+     * Whether a place has seasons:
      * <ul>
-     *   <li>{@link ClimateZoneType#NONE} where there is no winter: the
-     *       place has no seasons, and Dynamic Trees then uses a factor of
-     *       1 for everything, all year.</li>
-     *   <li>{@link ClimateZoneType#COLD} where there is a winter and the
-     *       biome is a cold one (below {@value #COLD}): a short year of
-     *       growth.</li>
-     *   <li>{@link ClimateZoneType#TEMPERATE} where there is a winter
-     *       otherwise.</li>
+     *   <li>{@link ClimateZoneType#NONE} where there is no winter, or where
+     *       it is summer all year: the place has no seasons, and Dynamic
+     *       Trees then uses a factor of 1 for everything, all year.</li>
+     *   <li>{@link ClimateZoneType#TEMPERATE} everywhere else.</li>
      * </ul>
-     * Dynamic Trees' two other climates (tropical and arid, which have a
-     * wet and a dry season instead of four seasons) are never used: those
-     * are the places Seasons counts as having no winter.
+     * Dynamic Trees' other climates are never used: its cold one (see the
+     * class notes), and its tropical and arid ones, which have a wet and a
+     * dry season instead of four seasons: those are the places Seasons
+     * counts as having no winter.
      *
      * @param level the world, or a part of it being made
      * @param pos   the foot of the tree
@@ -281,7 +420,7 @@ public final class TreeSeasons implements SeasonManager {
         if (biome == null || !SeasonsApi.hasWinter(biome)) {
             return ClimateZoneType.NONE;
         }
-        return biome.getBaseTemperature() < COLD ? ClimateZoneType.COLD : ClimateZoneType.TEMPERATE;
+        return climate(true, yearOf(level, biome));
     }
 
     /**
@@ -328,23 +467,23 @@ public final class TreeSeasons implements SeasonManager {
      * @param level  the world
      * @param pos    the foot of the tree
      * @param offset how far this kind of tree's year is shifted against
-     *               the world's, in seasons (a tree pack may set this)
+     *               its place's, in seasons (a tree pack may set this)
      */
     @Override
     public float getGrowthFactor(Level level, BlockPos pos, float offset) {
-        return factor(level, pos, offset, Factor.GROWTH);
+        return factor(Factor.GROWTH, placeAt(level, pos), DynamicLeavesConfig.growthInWinter(), offset);
     }
 
     /** How readily a tree lets a seed fall by itself, from 0 to 1. */
     @Override
     public float getSeedDropFactor(Level level, BlockPos pos, float offset) {
-        return factor(level, pos, offset, Factor.SEEDS);
+        return factor(Factor.SEEDS, placeAt(level, pos), DynamicLeavesConfig.growthInWinter(), offset);
     }
 
     /** How readily a tree bears new fruit, from 0 to 1. */
     @Override
     public float getFruitProductionFactor(Level level, BlockPos pos, float offset) {
-        return factor(level, pos, offset, Factor.FRUIT);
+        return factor(Factor.FRUIT, placeAt(level, pos), DynamicLeavesConfig.growthInWinter(), offset);
     }
 
     /** Which of the three factors is wanted. */
@@ -357,61 +496,9 @@ public final class TreeSeasons implements SeasonManager {
         FRUIT
     }
 
-    /** One of the three factors, for a place and a moment of this world. */
-    private float factor(Level level, BlockPos pos, float offset, Factor which) {
-        return factor(which, getClimate(level, pos), seasonValue(level), DynamicLeavesConfig.growthInWinter(), offset);
-    }
-
     /**
-     * One of the three factors, as plain arithmetic: 1 where there are no
-     * seasons, 0 in winter where trees rest, else Dynamic Trees' own curve
-     * of the year. The whole rule is here, so that it can be checked
-     * without a world.
-     *
-     * @param which          which of the three factors
-     * @param climate        where the place stands in the year
-     *                       ({@link #getClimate})
-     * @param season         the world's season, 0 to just under
-     *                       {@value #SEASONS}
-     * @param growthInWinter the setting: whether trees grow in winter too
-     * @param offset         how far this kind of tree's year is shifted
-     *                       against the world's, in seasons
-     * @return the factor, 0 to 1
-     */
-    public static float factor(Factor which, ClimateZoneType climate, float season, boolean growthInWinter,
-                               float offset) {
-        if (climate == ClimateZoneType.NONE) {
-            return 1.0F;
-        }
-        if (!growthInWinter && isWinter(season)) {
-            return 0.0F;
-        }
-        float shifted = wrap(season + offset);
-        return switch (which) {
-            case GROWTH -> CURVES.calcGrowthRate(shifted, climate);
-            case SEEDS -> CURVES.calcSeedDropRate(shifted, climate);
-            case FRUIT -> CURVES.calcFruitProductionRate(shifted, climate);
-        };
-    }
-
-    /** A season number brought back into the year, 0 to just under {@value #SEASONS}. */
-    public static float wrap(float season) {
-        float value = season % SEASONS;
-        return value < 0.0F ? value + SEASONS : value;
-    }
-
-    /**
-     * Whether a season number is in winter. The shift of a kind of tree
-     * does not count here: a tree rests when the world is in winter, and
-     * its shift only moves the curves of the rest of the year.
-     */
-    public static boolean isWinter(float season) {
-        return wrap(season) >= WINTER_START;
-    }
-
-    /**
-     * When in the year this kind of tree bears most fruit, on the same
-     * scale as {@link #getSeasonValue}, or null where there are no
+     * When in its place's year this kind of tree bears most fruit, on the
+     * same scale as {@link #getSeasonValue}, or null where there are no
      * seasons. Dynamic Trees uses it for the hint on a seed, which tells
      * the player which season the tree's fruit comes in.
      */
@@ -423,15 +510,15 @@ public final class TreeSeasons implements SeasonManager {
     }
 
     /**
-     * Whether snow melts at a place. Snow in this pack is Seasons'
-     * business, which lays it and melts it by the temperature of the day;
-     * the answer here is only what Dynamic Trees would make of the
-     * season, and nothing in Dynamic Trees 1.7.2 asks it.
+     * Whether snow melts at a place: not while the place is in its local
+     * winter. Snow in this pack is Seasons' business, which lays it and
+     * melts it by the temperature of the day; the answer here is only what
+     * Dynamic Trees would make of the season, and nothing in Dynamic Trees
+     * 1.7.2 asks it.
      */
     @Override
     public boolean shouldSnowMelt(Level level, BlockPos pos) {
-        Biome biome = biomeAt(level, pos);
-        return biome == null || !SeasonsApi.hasWinter(biome) || !isWinter(seasonValue(level));
+        return !placeAt(level, pos).winter();
     }
 
     // ------------------------------------------------------------------

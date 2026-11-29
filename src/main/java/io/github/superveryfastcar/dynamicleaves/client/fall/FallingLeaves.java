@@ -46,8 +46,10 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
  *
  * <h2>What it costs</h2>
  * Outside the days when leaves fall this class does nothing at all: the
- * leaf calendar is asked first, and in summer and winter it answers in one
- * line. While they fall it reads a handful of blocks per tick
+ * leaf calendar is asked first, and while no place is in its fall window
+ * it answers in one line. Each place has its own fall window, at the end
+ * of its own autumn, and a leaf block counts as losing its leaves by the
+ * year of its own place. While they fall it reads a handful of blocks per tick
  * ({@link io.github.superveryfastcar.dynamicleaves.client.DynamicLeavesClientConfig}:
  * {@code amount}) and never holds more leaves than the player allows
  * ({@code most}). A player who wants none switches them off.

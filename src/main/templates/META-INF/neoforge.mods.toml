@@ -45,8 +45,9 @@ description='''${mod_description}'''
     ordering="AFTER"
     side="BOTH"
 
-# Seasons gives the leaf colors and says where there is a winter. Dynamic Leaves
-# comes after it, so that it finds the leaf models as Seasons left them.
+# Seasons gives the leaf colors, says where there is a winter and gives every
+# place's own year, which the leaves go by (0.16.0 or newer for that). Dynamic
+# Leaves comes after it, so that its leaf models are put in place last.
 [[dependencies.${mod_id}]]
     modId="seasons"
     type="required"

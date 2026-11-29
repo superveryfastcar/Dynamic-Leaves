@@ -48,7 +48,9 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
  * date summer 7                                  a date of the Calendar mod
  * </pre>
  * <p>The flat world's ground is at y = -61, so a player stands at y = -60.
- * {@code tools/limbs/layers.py show} writes such a file.</p>
+ * The growth codes are Dynamic Trees' own stored shapes
+ * ({@code trees/<mod>/jo_codes/<species>.txt} in its jar, one per line
+ * after the {@code radius:}). The file is written by hand.</p>
  */
 @EventBusSubscriber(modid = DynamicLeaves.MOD_ID, value = Dist.CLIENT)
 public final class DevTreeShow {

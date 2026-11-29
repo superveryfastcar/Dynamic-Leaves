@@ -10,7 +10,6 @@ import io.github.superveryfastcar.dynamicleaves.client.sprite.LeafPartsSource;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
-import io.github.superveryfastcar.seasons.api.client.SeasonsClientApi;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -45,14 +44,6 @@ import net.neoforged.neoforge.client.model.data.ModelData;
  * The leaf models as a whole: the settings they draw by, and putting them
  * in place of Dynamic Trees' own leaf models when the game loads its
  * resources.
- *
- * <h2>Seasons</h2>
- * Seasons thins the leaves of oak, birch and dark oak in autumn by putting
- * a model of its own around every model with one of their textures. For
- * the leaves of Dynamic Trees, Dynamic Leaves draws the year itself, so it builds
- * on the model underneath Seasons' one
- * ({@link SeasonsClientApi#withoutBareLeaves}). Leaf blocks that Dynamic Leaves
- * leaves alone keep Seasons' look.
  *
  * <h2>Thread rule</h2>
  * Leaf models are asked on the chunk-building threads, many at once. They
@@ -183,8 +174,7 @@ public final class LeafModels {
                 Wrapped key = new Wrapped(model, bark);
                 BakedModel replacement = decided.get(key);
                 if (replacement == null) {
-                    // Dynamic Leaves draws the year itself: it builds on the model under Seasons' bare-tree look.
-                    LeafModel leafModel = wrapOne(event, SeasonsClientApi.withoutBareLeaves(model), state, random, listed, bark);
+                    LeafModel leafModel = wrapOne(event, model, state, random, listed, bark);
                     if (leafModel != null) {
                         wrapped.add(leafModel);
                         if (leafModel.sprites().card() == null) {
@@ -375,16 +365,6 @@ public final class LeafModels {
     /** Whether a block state is drawn by one of Dynamic Leaves' leaf models. */
     public static boolean draws(BlockState state) {
         return Minecraft.getInstance().getBlockRenderer().getBlockModel(state) instanceof LeafModel;
-    }
-
-    /**
-     * Whether the model under the leaf model of the block at a position is
-     * one of Seasons' bare-tree models. It never should be: Dynamic Leaves builds
-     * on the model underneath those.
-     */
-    public static boolean onSeasonsModelAt(BlockAndTintGetter level, BlockPos pos) {
-        BakedModel model = Minecraft.getInstance().getBlockRenderer().getBlockModel(level.getBlockState(pos));
-        return model instanceof LeafModel leafModel && SeasonsClientApi.withoutBareLeaves(leafModel.original()) != leafModel.original();
     }
 
     /**

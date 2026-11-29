@@ -7,14 +7,20 @@ import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeavesConfig;
 import io.github.superveryfastcar.dynamicleaves.season.LeafCalendar;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.Restore;
+import java.util.Locale;
+import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.biome.Biome;
 
 /**
  * The mod's command, {@code /dynamicleaves}. For the owner of a world (it needs
@@ -29,8 +35,9 @@ import net.minecraft.server.level.ServerLevel;
  * /dynamicleaves restore 16      the same, but 16 chunks per tick instead of 4
  * /dynamicleaves restore status  how far the sweep is
  * /dynamicleaves restore stop    stops the sweep
- * /dynamicleaves status          what the leaf calendar says today, and what the
- *                          walker has done
+ * /dynamicleaves status          what the leaf calendar says today, where the
+ *                          place you stand in is in its own year, and what
+ *                          the walker has done
  * </pre>
  *
  * <p>{@code /dynamicleaves restore} is the way out before the mod is taken out
@@ -172,7 +179,11 @@ public final class DynamicLeavesCommand {
     // /dynamicleaves status
     // ------------------------------------------------------------------
 
-    /** Says what the leaf calendar shows today and what the walker has done. */
+    /**
+     * Says what the leaf calendar shows today, where the place the command
+     * is run from stands in its own leaf year, and what the walker has
+     * done.
+     */
     private static int status(CommandSourceStack source) {
         ServerLevel level = source.getLevel();
         LeafClock clock = LeafCalendar.clockOf(level, LeafCalendar.serverSettings());
@@ -180,7 +191,12 @@ public final class DynamicLeavesCommand {
         long[] counters = walker.counters();
         source.sendSuccess(() -> Component.literal("Leaf calendar: " + clock
                 + (clock.allFull() ? " (every tree in full leaf)" : clock.allBare() ? " (every tree that sheds is bare)"
-                        : " (leaves on the move)"))
+                        : clock.falling() ? " (leaves falling somewhere)" : " (each place by its own year)"))
+                .withStyle(ChatFormatting.GRAY), false);
+        BlockPos at = BlockPos.containing(source.getPosition());
+        Holder<Biome> biome = level.getNoiseBiome(at.getX() >> 2, at.getY() >> 2, at.getZ() >> 2);
+        String here = biome.unwrapKey().map(key -> key.location().toString()).orElse("this biome");
+        source.sendSuccess(() -> Component.literal("Here (" + here + "): " + describe(clock, clock.moment(biome.value())) + ".")
                 .withStyle(ChatFormatting.GRAY), false);
         source.sendSuccess(() -> Component.literal("Bare blocks: "
                 + (LeafWalker.bareBlocksNow() ? "on"
@@ -199,5 +215,28 @@ public final class DynamicLeavesCommand {
                 + ". Fruit taken off spots that went bare: " + counters[LeafWalker.FRUIT_DROPPED] + ".")
                 .withStyle(ChatFormatting.GRAY), false);
         return 1;
+    }
+
+    /**
+     * Where a place stands in its leaf year, in words: "no winter, the
+     * trees keep their leaves", "in full leaf", "bare", or how far it is
+     * through the window in which its leaves fall or come back.
+     *
+     * @param clock  the leaf calendar the moment is from
+     * @param moment the place's moment, or null where there is no winter
+     */
+    static String describe(LeafClock clock, @Nullable LeafMoment moment) {
+        if (moment == null) {
+            return "no winter, the trees keep their leaves";
+        }
+        if (moment.full()) {
+            return "in full leaf";
+        }
+        if (moment.bare()) {
+            return "bare";
+        }
+        double dayUnits = (double) clock.settings().stepsPerDay() * LeafClock.UNIT;
+        return String.format(Locale.ROOT, "%s, day %.1f of %.1f of the window",
+                moment.falling() ? "leaves falling" : "leaves coming back", moment.into() / dayUnits, moment.window() / dayUnits);
     }
 }

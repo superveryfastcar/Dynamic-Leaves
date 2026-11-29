@@ -1,10 +1,10 @@
 # Dynamic Leaves
 
-Leaves with depth for the trees of Dynamic Trees, and a year for them to live through. A crown is no longer a pile of plain leaf cubes: it is built from leaf faces on its outside, leaf planes and round leaf cards inside, and small clumps of leaves at the tips of its branches. In the last days of autumn the leaves thin out and fall, tree by tree and from the edge of each crown inward. In winter the trees stand bare, with small branches in their own bark where the leaves were, and bare means bare: light, rain, snow and players pass through the crown. In the first days of spring the twigs bud, and small light leaves grow back from the twigs outward. All of it needs fewer faces than the plain cubes.
+Leaves with depth for the trees of Dynamic Trees, and a year for them to live through: each place its own, with the seasons Seasons gives it. A crown is no longer a pile of plain leaf cubes: it is built from leaf faces on its outside, leaf planes and round leaf cards inside, and small clumps of leaves at the tips of its branches. In the last days of autumn the leaves thin out and fall, tree by tree and from the edge of each crown inward. In winter the trees stand bare, with small branches in their own bark where the leaves were, and bare means bare: light, rain, snow and players pass through the crown. In the first days of spring the twigs bud, and small light leaves grow back from the twigs outward. All of it needs fewer faces than the plain cubes.
 
 Dynamic Leaves is a mod for **Minecraft 1.21.1 on NeoForge** (built against NeoForge 21.1.267). It is an addon for [Dynamic Trees](https://modrinth.com/mod/dynamictrees) 1.7.2 and needs the [Calendar](https://github.com/superveryfastcar/Calendar) and Seasons mods. Source: [superveryfastcar/Dynamic-Leaves](https://github.com/superveryfastcar/Dynamic-Leaves).
 
-> **Version 0.7.0** gives the mod its name, Dynamic Leaves (it was called Foliage up to 0.6.0), and leaves the branches to Dynamic Trees again: the limbs in layers of 0.6.0 are now a setting that is off by default. Dynamic Leaves is the link between Dynamic Trees and Seasons: what the seasons do to the leaves of the trees. Before it, 0.6.0 made leaves thin from the outside of their picture and the upright small branches of a bare tree short. Before it, 0.5.0 made the bare tree and the fall look right: a bare crown is small branches in the tree's own bark, built like the branches of Dynamic Trees; a leaf block gets smaller as its leaves fall and ends as a small tuft on a twig; and a leaf block that changes while you look at it lets a few leaves go. Before it, 0.4.0 gave the trees the rest of their year: leaves in the air, trees that rest in winter and bear fruit in season, snow that falls with the leaves, far crowns under Distant Horizons, and `/dynamicleaves restore`.
+> **Version 0.8.0** gives every place its own year: the leaves fall, rest and come back by the seasons Seasons works out for each biome, so a taiga stands bare long before the plains do, and the trees themselves rest in their own place's winter. It also clears out what is no longer used: the limbs in layers of 0.6.0 (off since 0.7.0) are gone, and the thinning of the leaf pictures, which Seasons used to make, is now done here. Dynamic Leaves is the link between Dynamic Trees and Seasons: what the seasons do to the leaves of the trees. Before it, 0.7.1 gave the settings screen readable names, and 0.7.0 gave the mod its name, Dynamic Leaves (it was called Foliage up to 0.6.0), and left the branches to Dynamic Trees again. Before it, 0.6.0 made leaves thin from the outside of their picture and the upright small branches of a bare tree short. Before it, 0.5.0 made the bare tree and the fall look right: a bare crown is small branches in the tree's own bark, built like the branches of Dynamic Trees; a leaf block gets smaller as its leaves fall and ends as a small tuft on a twig; and a leaf block that changes while you look at it lets a few leaves go. Before it, 0.4.0 gave the trees the rest of their year: leaves in the air, trees that rest in winter and bear fruit in season, snow that falls with the leaves, far crowns under Distant Horizons, and `/dynamicleaves restore`.
 >
 > **Every player needs Dynamic Leaves to join a server that has it**, because the bare blocks are blocks of the mod. Read [Taking the mod out of a world](#taking-the-mod-out-of-a-world) before you remove it.
 
@@ -46,42 +46,32 @@ No two neighboring leaf blocks look alike: each position turns and shifts its pi
 
 All kinds of leaves that Dynamic Trees itself adds get the shapes: oak, birch, spruce, jungle, acacia, dark oak, mangrove, cherry, azalea and flowering azalea, with their undergrowth.
 
-### Limbs in layers (off by default)
-
-By default the trees keep the branches Dynamic Trees gives them. With the setting [`layeredLimbs`](#the-rules-of-the-world-configdynamicleaves-commontoml) on, oak (with apple oak and swamp oak), birch and tall birch are shaped after real trees instead. The trunk is straight. Limbs leave it level, layer above layer, from low on the trunk to just under the top: the limbs of one layer run east and west, those of the next north and south. A limb carries side limbs at right angles, some with a bend at their end, and every end holds leaves.
-
-- **Nothing but the trunk goes up.** Off the trunk every piece of wood is level. A tree gets taller through its trunk only.
-- **No limb sticks out from under the crown.** In the lower half of a crown a limb is at most one block longer than what covers it from above.
-- **The crown keeps its volume.** A tree has about as many leaf blocks as the same tree of Dynamic Trees (within a tenth, see `docs/measurements.md`), without every space being filled.
-
-Two things do this, because the wood of a tree comes about in two ways:
-
-- **A tree that comes with new land** is put down whole from a stored shape. Dynamic Leaves brings 140 shapes per kind, 20 for each of the seven sizes Dynamic Trees asks for, and Dynamic Trees picks from them as it picks from its own.
-- **A tree that grows from a sapling** grows by Dynamic Leaves' rule `dynamicleaves:layered`: Dynamic Trees' own growth, except that a branch that has left the trunk only goes level.
-
-Trees that already stand keep their wood; those that still grow, grow on level. Dark oak, spruce, jungle, acacia and all other trees are left as Dynamic Trees shapes them. Turning the setting off again gives Dynamic Trees its own shapes and growth back at once.
-
-**For pack makers.** The shapes are data files, so a data pack can replace them or give other trees limbs in layers:
-
-- `data/<any namespace>/tree_shapes/<species namespace>/<species name>.txt`, for example `data/dynamicleaves/tree_shapes/dynamictrees/oak.txt`. One shape per line as `radius:code`, in the format of Dynamic Trees' own `jo_codes` files; lines that start with `#` are notes. With `layeredLimbs` on, a species with such a file gets these shapes in place of its own and grows by `dynamicleaves:layered`.
-- The growth rule alone can be named in a tree pack's species file: `"growth_logic_kit": "dynamicleaves:layered"`.
-- The mod's own files are written by `tools/limbs/layers.py` (see [For developers](#for-developers-of-dynamic-leaves)).
+The wood of the trees is Dynamic Trees' own: Dynamic Leaves changes their leaves, not their shape.
 
 ### The leaf calendar
 
-Oak, birch and dark oak lose their leaves at the end of autumn and grow them back at the start of spring. The days are those of the Calendar mod, and the leaves follow them wherever Seasons says there is a winter (not in jungles, deserts or other places without one). Spruce, jungle, acacia, mangrove, cherry and azalea stay green.
+Oak, birch and dark oak lose their leaves at the end of autumn and grow them back at the start of spring. Spruce, jungle, acacia, mangrove, cherry and azalea stay green. The days are those of the Calendar mod.
 
-**Autumn.** The leaves fall during the last 7 days of autumn. Not all trees go at once:
+**Each place its own year.** Autumn, winter and spring are each place's own, as Seasons works them out from how warm the place is through the year, the same seasons that give it its colors. They need not be as long as the calendar's seasons, nor come at the same time:
+
+- In plains the seasons are about the calendar's, so their trees are bare through the calendar's winter.
+- A taiga's winter is long: its trees go bare days before those of the plains and leaf out days after them (with the calendar's default year of 56 days, a taiga is bare for about 26 days, the plains for 14).
+- Where it is winter all year (snowy plains, snowy taiga, groves and the like), the trees that shed stand bare all year.
+- Where the winter is very short, or a place has a cold spell but no winter of its own (a beach, a stony shore), the trees are bare for 2 days around the coldest days.
+- Where Seasons says there is no winter at all (jungles, savannas, badlands, the desert, mangrove swamps, warm oceans), trees keep their leaves all year.
+- Height does not count: a tree on a hill goes by the year of its biome, as Seasons' colors do.
+
+**Autumn.** The leaves fall during the last 7 days of the place's autumn. Not all trees go at once:
 
 - Kinds start on different days: birch first, oak a day later, dark oak a day after oak.
 - Trees of one kind start up to a day apart, depending on where they stand. Trees close to each other go together, so a forest thins in soft patches and not tree by tree at random.
 - One tree takes about 4 days. Its crown thins from the far edge inward, one leaf block after another, so the leaves draw back toward the branches. A leaf block first thins (about a third of its leaves gone), from the outside of its picture inward: the leaves at the rim go first and the middle stays dense to the end. Then it gets smaller and draws back toward its branch, with about half of its leaves gone. Then it is a small tuft of last leaves on the end of a twig, and then it is gone.
 - Last leaves only hang where there is something to hang on to: on a twig, or against a neighbor that is still in leaf. Nothing is left floating in the air.
-- On the last day of autumn every tree that sheds is bare.
+- When the place's winter begins, every tree there that sheds is bare.
 
 **Winter.** A bare crown is drawn as small branches: every leaf spot next to wood carries one, in the bark of its tree, and the rest is air. That is 3 to 4 faces per leaf block instead of the 6 of the unmodded game. A small branch that grows level is 9 to 12 pixels long; one that stands straight up or hangs straight down is the short kind, so that nothing on a limb stands more than about half to two thirds of a block high. `winterTwigs` and `twigForks` set how many there are; with `winterTwigs = NONE` a bare crown costs next to nothing.
 
-**Spring.** The leaves come back during the first 7 days of spring, in the same order of kinds and patches. A tree first shows buds for a day: a small light green knot on the end of every main twig. Then small, light leaves come out there and spread outward: first a small tuft, then a half-grown clump, then the full crown. On day 7 every tree is in full leaf.
+**Spring.** The leaves come back during the first 7 days of the place's spring, in the same order of kinds and patches. A tree first shows buds for a day: a small light green knot on the end of every main twig. Then small, light leaves come out there and spread outward: first a small tuft, then a half-grown clump, then the full crown. On day 7 every tree is in full leaf.
 
 The leaves do not change all the time but 4 times a day, and only the part of the landscape whose look really changed is drawn again, spread over some seconds.
 
@@ -115,11 +105,12 @@ Outside the days when leaves fall nothing is looked at at all. Within them, the 
 
 ### The year of the tree itself
 
-Dynamic Leaves tells Dynamic Trees what the season is, so the trees live by the same calendar as their leaves:
+Dynamic Leaves tells Dynamic Trees what the season is, so the trees live by the same year as their leaves, each place by its own:
 
-- **In winter a tree rests.** Nothing grows, no seed falls from a crown by itself, and fruit that still hangs withers and drops. A setting (`growthInWinter`) lets trees grow all winter for anyone who would rather have that.
-- **Outside winter** Dynamic Trees' own curves of the year decide, as they do with any seasons mod: growth is strongest in spring and summer, seeds fall mostly in autumn, and each fruit has its own best season.
-- **Where there is no winter** (deserts, jungles, savannas, anywhere Seasons says so) trees grow and bear all year, exactly as in a game without seasons.
+- **In its place's winter a tree rests.** Nothing grows, no seed falls from a crown by itself, and fruit that still hangs withers and drops. The trees of a taiga rest through its long winter. A setting (`growthInWinter`) lets trees grow all winter for anyone who would rather have that.
+- **Outside winter** Dynamic Trees' own curves of the year decide, along the place's own seasons, as they do with any seasons mod: growth is strongest in spring and summer, seeds fall mostly in autumn, and each fruit has its own best season.
+- **Where it is winter all year** (snowy plains, snowy taiga, groves and the like) trees grow and bear in the calendar's summer and rest the rest of the year.
+- **Where there is no winter** (deserts, jungles, savannas, anywhere Seasons says so), and where it is summer all year, trees grow and bear all year, exactly as in a game without seasons. A place with a cold spell but no winter of its own (a beach) never rests either, though its trees stand bare for 2 days.
 - Dynamic Trees decides for itself which mod it listens to. Its setting `preferredSeasonMod` in `config/dynamictrees-common.toml` is `*` by default, which means the first seasons mod that is installed; `dynamicleaves` names Dynamic Leaves. With another seasons mod installed as well, set it to the one you want. Dynamic Leaves' own side can be switched off with `seasonSource`.
 
 **Fruit and snow on a spot that goes bare.** Fruit hangs under a leaf block. When that block goes bare its fruit falls to the ground as a dropped item instead of hanging in a bare crown, and snow that lay on the crown falls down to the first block that can hold it, so the snow of a winter forest lies on the ground and not in the air. Snow does not settle on bare crowns while they are bare.
@@ -130,7 +121,7 @@ Dynamic Leaves tells Dynamic Trees what the season is, so the trees live by the 
 
 | Command | What it does |
 | --- | --- |
-| `/dynamicleaves status` | Where the leaf calendar stands, and what the server has done to the blocks of this world so far. |
+| `/dynamicleaves status` | Where the leaf calendar stands, where the place you stand in is in its own leaf year, and what the server has done to the blocks of this world so far. |
 | `/dynamicleaves bare on` / `off` | Switches `bareBlocks` on or off and writes it to the settings file. `on` is refused while a sweep runs. Switched on some other way during a sweep (on the settings screen or in the file), the bare blocks wait until the sweep has finished or is stopped. |
 | `/dynamicleaves restore` | Gives every chunk that was ever written to disk its leaf blocks back, a few chunks per tick, and says how far it is while it runs. Switches `bareBlocks` off first. |
 | `/dynamicleaves restore <chunks>` | The same with another number of chunks per tick, 1 to 64 (4 by default). |
@@ -160,9 +151,11 @@ Through the year, with the default settings (mixed shape, at most 6 faces per le
 
 | Tree | Summer | Winter | Costliest day of the year |
 | --- | --- | --- | --- |
-| Oak | 4.2 | 0.9 | 5.1 |
-| Birch | 3.9 | 0.8 | 5.1 |
-| Dark oak | 4.0 | 0.7 | 5.3 |
+| Oak | 4.2 | 3.9 | 5.6 to 5.8 |
+| Birch | 3.9 | 3.5 | 5.3 to 5.4 |
+| Dark oak | 4.0 | 2.9 to 3.0 | 5.2 to 5.5 |
+
+(Ranges are from run to run: Dynamic Trees grows every test tree a little differently. A bare crown is small branches of bark, solid faces that fill far fewer pixels than leaves.)
 
 The costliest days are the middle of the week of new leaves in spring: young leaves are small clumps, and a small clump shows more of its sides than a full leaf block that is covered by its neighbors. It is still less than the 6 of the plain cubes.
 
@@ -213,13 +206,13 @@ The leaves that drift down while the leaves fall have their own section, `fallin
 
 The file has three sections.
 
-**`leafCalendar`**: when the leaves fall and come back, and for which trees. On a server these are the server's: it sends them to every player who joins, and again when the file changes. Days are days of the Calendar mod, and parts of a day are allowed.
+**`leafCalendar`**: when the leaves fall and come back, and for which trees. On a server these are the server's: it sends them to every player who joins, and again when the file changes. Days are days of the Calendar mod, and parts of a day are allowed. Autumn, winter and spring are each place's own (see [The leaf calendar](#the-leaf-calendar)).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `enabled` | `true` | `false`: trees keep their leaves all year. |
-| `fallDays` | `7` | The leaves fall during this many days at the end of autumn. On the last of them every tree that sheds is bare. |
-| `returnDays` | `7` | The leaves come back during this many days at the start of spring. On the last of them every tree is in full leaf. |
+| `fallDays` | `7` | The leaves fall during this many days at the end of a place's autumn. On the last of them, when the place's winter begins, every tree there that sheds is bare. |
+| `returnDays` | `7` | The leaves come back during this many days at the start of a place's spring. On the last of them every tree there is in full leaf. |
 | `treeDays` | `4` | How many of those days one tree takes. Lower than the two above, so that not all trees change at once. A tree that starts late takes fewer days, so that it is done in time. |
 | `budDays` | `1` | In spring a tree first shows buds only. This many of its days go to the buds. |
 | `shiftDays` | `1` | Trees of one kind start up to this many days apart, depending on where they stand. |
@@ -228,15 +221,17 @@ The file has three sections.
 | `spotShare` | `0.4` | The share of a tree's days that one leaf block takes for its own change. 1: all leaf blocks of a tree change together. |
 | `depthWeight` | `0.6` | How strictly the leaf blocks of a tree go in order of their depth in the crown. 1: strictly, 0: in no order. |
 | `deepest` | `4` | Dynamic Trees numbers leaf blocks by how well they are supplied: 1 at the far edge, higher toward the twig. This number or more counts as right at the twig. |
-| `kinds` | birch, oak, dark oak | The kinds of leaves that fall, one line each: the leaf block's id, the day its kind starts on (0 for the first kinds), and the order (`outside_in`: the edge of the crown goes first and the last leaves sit at the twigs, as all three do; or `inside_out`, which ends as a ring of leaves around a bare middle). All other leaves stay green. |
+| `kinds` | birch, oak, dark oak | The kinds of leaves that fall, one line each: the leaf block's id and the day its kind starts on (0 for the first kinds, up to 60). Every kind goes from the edge of the crown inward, so the last leaves sit at the twigs. All other leaves stay green. |
 
 The default list of kinds:
 
 ```toml
-kinds = ["dynamictrees:birch_leaves, 0, outside_in", "dynamictrees:oak_leaves, 1, outside_in", "dynamictrees:dark_oak_leaves, 2, outside_in"]
+kinds = ["dynamictrees:birch_leaves, 0", "dynamictrees:oak_leaves, 1", "dynamictrees:dark_oak_leaves, 2"]
 ```
 
-If the fall or the return is set longer than autumn or spring are in the Calendar mod's settings, it is cut to the season's length.
+Lines written before 0.8.0 had a third part, the order (`outside_in` or `inside_out`). They are still read, and the third part is left out of account: every kind goes from the edge inward.
+
+If the fall or the return is set longer than a place's autumn or spring, it is cut to that season's length. Where a place has only a short mild spell between two winters, the fall and the return share it.
 
 **`bareBranches`**: how the server swaps leaf blocks for bare blocks. Only the server reads these.
 
@@ -253,9 +248,10 @@ If the fall or the return is set longer than autumn or spring are in the Calenda
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `seasonSource` | `true` | `true`: Dynamic Leaves tells Dynamic Trees what the season is, so its trees rest in winter and bear fruit in season. `false`: Dynamic Trees is left as it is. A change takes effect when the game is started again (the settings screen says so): Dynamic Leaves signs up with Dynamic Trees once, when the game starts, and Dynamic Trees cannot take a sign-up back (it picks among the mods signed up each time a world opens). |
-| `growthInWinter` | `false` | `true`: trees grow, drop seeds and bear fruit in winter as in the rest of the year. `false`: in winter a tree rests. Only where there is a winter, and only with `seasonSource`. |
-| `layeredLimbs` | `false` | `false`: trees are shaped as Dynamic Trees shapes them. `true`: oak, birch and every other tree with a shape file get limbs in layers (see [Limbs in layers](#limbs-in-layers)): new land is planted with Dynamic Leaves' shapes, and saplings grow level limbs. Trees that already stand keep their wood either way. |
+| `seasonSource` | `true` | `true`: Dynamic Leaves tells Dynamic Trees what the season is, so its trees rest in winter and bear fruit in season, each place by its own seasons (see [The year of the tree itself](#the-year-of-the-tree-itself)). `false`: Dynamic Trees is left as it is. A change takes effect when the game is started again (the settings screen says so): Dynamic Leaves signs up with Dynamic Trees once, when the game starts, and Dynamic Trees cannot take a sign-up back (it picks among the mods signed up each time a world opens). |
+| `growthInWinter` | `false` | `true`: trees grow, drop seeds and bear fruit in winter as in the rest of the year. `false`: in its place's winter a tree rests; where it is winter all year, it rests outside the calendar's summer. Only where there is a winter, and only with `seasonSource`. |
+
+The setting `layeredLimbs` of 0.6.0 to 0.7.1 is gone with the limbs in layers. A file that still holds it is rewritten once when the game starts, without it.
 
 ### Taking the mod out of a world
 
@@ -271,7 +267,7 @@ In summer there is nothing to do: no tree holds a bare block then. The sweep loa
 ## Other mods and resource packs
 
 - **Sodium**: works, and is what Dynamic Leaves is tested with. Hidden faces are left out by Dynamic Leaves itself, so nothing depends on how a renderer hides faces.
-- **Seasons** (0.4.0 or newer): gives the leaf colors, and says where there is a winter. Seasons' own look of thinning trees is switched off for the leaves Dynamic Leaves draws, so the two do not thin the same tree twice. The game's own leaf blocks (not Dynamic Trees) are still Seasons' to draw.
+- **Seasons** (0.16.0 or newer): gives the leaf colors, says where there is a winter, and cuts every place's year into its own seasons, which the leaves and the trees go by. Seasons only colors the leaves: thinning and bare trees are Dynamic Leaves' alone, and the game's own leaf blocks (not Dynamic Trees) keep their leaves all year. A player's game gets the places' years from the server right after joining; until then every place with a winter goes by the calendar's year.
 - **Calendar**: gives the days. Without a calendar for a world (before its date has arrived from the server) every tree is drawn in full leaf.
 - **On a server**: the server and every player need Dynamic Leaves. The server holds the rules of the leaf calendar, sends them to the players and swaps the blocks of bare trees. A player with Dynamic Leaves can still join a server without it; the trees then go through the year as a look only, by the rules of the player's own file.
 - **Snow mods and falling snow**: snow cannot lie on a bare crown, because nothing rests on a bare block. Snow that lay on a crown falls down with the leaves to the first block that can hold it, so a winter forest has its snow on the ground. Snow mods that lay snow on blocks (Snow! Real Magic and the like) are not hindered: they simply find nothing to lay it on up there.
@@ -286,7 +282,7 @@ In summer there is nothing to do: no tree holds a bare block then. The sweep loa
   ]}]}
   ```
 
-  The small branches of a bare tree are drawn in the bark of the tree's own branches, so there is nothing to list for them. (Files written for 0.4.0 may still name `twigs`; it is ignored.)
+  The small branches of a bare tree are drawn in the bark of the tree's own branches, so there is nothing to list for them.
 
   To let such leaves fall in autumn as well, add their leaf block to `kinds` in `config/dynamicleaves-common.toml`.
 - **The pictures of the year** are made by a few numbers that a resource pack can change in the same file, with a field `pictures` next to `leaves`:
@@ -313,7 +309,8 @@ In summer there is nothing to do: no tree holds a bare block then. The sweep loa
 | 0.5.0 | A better bare tree and a better fall: small branches in the tree's own bark instead of flat twig pictures, leaf blocks that get smaller as their leaves fall, and leaves let go by a leaf block that changes in view. |
 | 0.6.0 | Trees shaped after real trees: level limbs in layers for oak and birch, leaves that thin from the outside of their picture, short upright twigs on bare trees. |
 | 0.7.0 | The name Dynamic Leaves, and Dynamic Trees' own branches again by default; the limbs in layers stay as a setting. |
-| 0.7.1 | The settings screen (this version): every name readable and in full, and it says when a change takes effect. |
+| 0.7.1 | The settings screen: every name readable and in full, and it says when a change takes effect. |
+| 0.8.0 | Each place its own year (this version): leaves and trees go by the seasons Seasons gives every biome. The limbs in layers are taken out, and the thinning of the leaf pictures moves here from Seasons. |
 
 Ideas for later: a season color of its own for the far crowns of Distant Horizons, and leaves that gather on the ground.
 
@@ -327,19 +324,18 @@ The whole design is in `docs/build-plan.md` and the design document it links to.
 
 The look happens in the game client while it builds the picture of a chunk. The server holds the rules of the leaf calendar, sends them, and swaps leaf blocks for bare blocks and back.
 
-- `season` package: the leaf calendar, plain whole-number arithmetic, the same on a server and a client. `LeafClock` is one moment of the year: it answers for a leaf block at a position which `LeafStage` it is at (full, thin, thinner, last leaves, bare, buds, first leaves, half grown). `SeasonSettings` are the rules, `LeafCalendar` holds the ones in use and makes the clock from the Calendar mod's date.
-- `shape` package: plain arithmetic, no drawing. `Surround` reads the six neighbors of a leaf block into one number (open sides, where the wood is, where the heart of the crown is, whether snow lies on top). `ShapeRules` turns that, the settings and the stage into a `Recipe`, one number that says which pieces the block gets. `LeafLook` joins the clock, the question "is there a winter here" and the shape rules for one chunk-building thread. `CardPicture` cuts the picture of a leaf card, `LeafPictures` works out the pictures of thinned and young leaves.
+- `season` package: the leaf calendar, plain whole-number arithmetic, the same on a server and a client. `LeafYear` is the leaf year of one place, made from its year as Seasons cuts it into local seasons (`PlaceYear`): when its trees are in full leaf, lose their leaves, stand bare and get them back. `LeafYears` holds the leaf years of all biomes of one side for one set of Seasons' years, and the calendar's year for biomes Seasons has no year for (and for every biome until the years are known). `LeafClock` is one step of the year: it knows where every place stands in its leaf year (a `LeafMoment`: full, falling, bare or coming back, and how far) and answers for a leaf block at a position which `LeafStage` it is at (full, thin, thinner, last leaves, bare, buds, first leaves, half grown). `SeasonSettings` are the rules, `LeafCalendar` holds the ones in use and makes the clock from the Calendar mod's date and Seasons' years.
+- `shape` package: plain arithmetic, no drawing. `Surround` reads the six neighbors of a leaf block into one number (open sides, where the wood is, where the heart of the crown is, whether snow lies on top). `ShapeRules` turns that, the settings and the stage into a `Recipe`, one number that says which pieces the block gets. `LeafLook` joins the clock, the biome of each block and the shape rules for one chunk-building thread. `CardPicture` cuts the picture of a leaf card, `LeafPictures` works out the pictures of thinned and young leaves, and `LeafThinning` takes the leaves out of a picture, from its rim inward (it was Seasons' up to 0.15.0).
 - `client.model` package: `LeafModel` wraps the leaf block's own model. The game asks it once per block for the recipe (`getModelData`) and then for the faces (`getQuads`). The faces of a recipe are built once (`QuadMaker`) and shared by every block with that recipe. `LeafModels` holds the settings and puts the wrappers in place when the game has loaded its models.
-- `client.sprite` package: `LeafPartsSource`, an atlas source that makes the card pictures and the pictures of the year from the loaded leaf textures.
-- `client.ClientLeafClock`: looks at the calendar once a tick, swaps the clock when a step has passed and asks Seasons for a redraw when the look of any tree changed.
+- `client.sprite` package: `LeafPartsSource`, an atlas source that makes the card pictures and the pictures of the year from the loaded leaf textures. `CoverageKeepingContents` keeps a thinned picture as see-through in its smaller mipmaps as it is at full size (it was Seasons' up to 0.15.0).
+- `client.ClientLeafClock`: looks at the calendar and Seasons' years once a tick, swaps the clock when a step has passed or the years changed, and asks Seasons for a redraw when the look of any tree changed.
 - `block` package: the bare blocks. `BareLeavesBlock` is a leaf block of Dynamic Trees with everything a player could notice taken away. `BareLeavesProperties` is its "leaf kind" for Dynamic Trees and passes every question (tree family, how water spreads, how well it burns) on to the kind of the leaf it stands in for. `Twins` makes one bare block for every plain leaf kind when the game registers blocks, pairs them up and tells every tree species that the bare blocks are leaves of its own.
-- `world` package: `SpotRule` says which of its two blocks a leaf spot holds at a moment of the leaf calendar. `LeafWalker` (one per world, on the server) looks at the chunks in view of the players at every step of the calendar and swaps what is wrong, within the limits of `WalkSettings`. `TreeSeasons` is the season Dynamic Leaves hands to Dynamic Trees: plain arithmetic on the date and the place, with no state of its own, because Dynamic Trees asks from several threads. `Restore` is the sweep of `/dynamicleaves restore`: it reads the headers of the world's region files for the list of chunks that were ever written, and loads and sweeps a few of them per tick.
+- `world` package: `SpotRule` says which of its two blocks a leaf spot holds at a moment of the leaf calendar. `LeafWalker` (one per world, on the server) looks at the chunks in view of the players at every step of the calendar, and whenever the places' years change, and swaps what is wrong, within the limits of `WalkSettings`. `TreeSeasons` is the season Dynamic Leaves hands to Dynamic Trees: plain arithmetic on the date and the place's year, with no state of its own, because Dynamic Trees asks from several threads. `Restore` is the sweep of `/dynamicleaves restore`: it reads the headers of the world's region files for the list of chunks that were ever written, and loads and sweeps a few of them per tick.
 - `command` package: `DynamicLeavesCommand`, the `/dynamicleaves` command.
 - `client.fall` package: the leaves that drift down in a player's game. `FallingLeaves` looks at a few places around the player at the end of every tick and starts a `FallingLeaf` under a leaf block that is losing its leaves; `FallSettings` are the player's settings for it.
 - `compat` package: `DistantHorizons` looks whether that mod is installed, and only then loads `DistantHorizonsLink`, which hands Distant Horizons the leaf block wherever a bare block stands while it builds its far picture.
 - `client.BareBlockStates`: a small resource pack made in memory that gives every bare block a block state file, so that the game does not report missing models. The models themselves are put in place by `LeafModels`: a bare block is drawn by the model of its leaf.
-- `network` package: the rules of the world, sent to players when they join and when the file changes.
-- `tree` package: the limbs in layers. `LayeredLimbs` reads the shape files (`tree_shapes` in data packs) right after Dynamic Trees has read its own, puts them in the place of Dynamic Trees' stored shapes for those species and gives the species the growth rule; it keeps what Dynamic Trees had, so that the setting can turn it off while the game runs. `LayeredLogic` is the growth rule `dynamicleaves:layered`.
+- `network` package: the rules of the world, sent to players when they join and when the file changes. The places' years are not sent by Dynamic Leaves: each side makes them from Seasons' years, which Seasons keeps the same on both.
 - `util` package: `PosHash`, fixed random numbers per position.
 
 Things that are easy to get wrong:
@@ -347,7 +343,11 @@ Things that are easy to get wrong:
 - The model is asked on several chunk-building threads at once. Settings and the clock are unchanging objects that are swapped as a whole; built faces are kept in a table that is read without a lock (`RecipeTable`); each thread has its own `LeafLook`.
 - Faces toward covered sides are simply not in the recipe. The model answers the game's question for each of the six sides with nothing and gives everything in the answer for "no side". This works the same in the game's own chunk builder and in Sodium.
 - Whether a side is covered depends on the neighbor's stage too: a leaf block only covers its neighbors while it is in full leaf or in its first thinning. So the model works out the stage of each leaf neighbor, with the same rule.
-- The stage is never stored. It is worked out from the date, the kind of leaves and the position each time a chunk is drawn, so a chunk drawn today and its neighbor drawn tomorrow can differ by one step until the redraw reaches both. The redraw after a step is Seasons' (spread over some seconds).
+- The stage is never stored. It is worked out from the date, the year of the block's place, the kind of leaves and the position each time a chunk is drawn, so a chunk drawn today and its neighbor drawn tomorrow can differ by one step until the redraw reaches both. The redraw after a step is Seasons' (spread over some seconds).
+- The place of a block is its biome as the game stores it, in cubes of 4 by 4 by 4 blocks (`getNoiseBiome`), not the blend the game draws grass colors with, so a server and a player's game agree on every block. `LeafLook` keeps where the last 64 cubes stand, so a chunk asks for few biomes.
+- A server and a player's game hold different biome objects for the same biome. Everything that compares across the two (the self test) goes by the biome's name.
+- Seasons makes a new set of years whenever its climate changes, and a player's game gets the server's climate right after joining. `LeafYears.forLevel` then makes new leaf years, the clock is made again, and the landscape is drawn again where its look changed.
+- In a real world the clock is never "all in full leaf": a snowy biome is bare all year. So the leaf models and the walker always ask the place of a block; the shortcut of a section goes by the biomes listed in it.
 - A card never stands at 45 degrees, where the cards of diagonal neighbors would lie in one plane and flicker.
 - A clump sits against the side its block hangs on to (wood first, then the heart of the crown). A leaf block with snow on top is never made a clump.
 - A leaf block whose six neighbors are all leaves or solid blocks is "inside the crown": while leaves fall or grow it is drawn with one or two planes only. These blocks are buried in summer, and they would be the costliest part of autumn and spring otherwise.
@@ -356,19 +356,15 @@ Things that are easy to get wrong:
 - A swap is written into the chunk quietly: the players are told and the light is worked out, but no neighbor is updated, because for the tree nothing has changed. A normal block change would wake every leaf block around it. Only what rested on a leaf that went bare is looked after (snow on top, a vine on its side).
 - The walker only touches chunks whose changes the server passes on to players (ticket level 32 or lower, which covers everything in view). A change to any other chunk would never reach a player's game that holds an old copy of it.
 - Dynamic Trees puts leaf blocks down itself: when a twig grows, when a sapling becomes a tree, when the supply of a leaf changes. Where that happens through a bare block, the block is asked which state to place and answers by the calendar. Where it happens through the species' own leaf block, a bare block next to the new leaf notices it and the walker puts the spot right in the next tick. Whatever is missed is found at the next step of the calendar.
-- The game works out which block a spot holds from the date alone, never from what was there before, so nothing has to be stored and a world can be opened at any date.
-- The walker counts the blocks of a section before it searches it. A section's palette is counted in one pass over its numbers (`PalettedContainer.count`), which is far cheaper than asking for every block of it; if the count says that no leaf and no bare block in it is at the wrong block for this date, the section is skipped. In winter, when nothing changes for weeks, that is what a round over a bare forest costs.
-- Dynamic Trees asks its seasons mod from worldgen worker threads and in the client (the tooltip of a seed), so `TreeSeasons` keeps nothing: it reads the date from the Calendar mod and the biome from the level and works the answer out each time. Where Seasons says there is no winter, it answers with Dynamic Trees' own "no climate zone", which makes Dynamic Trees' own code give a factor of 1 all year, instead of a special case here.
+- The game works out which block a spot holds from the date and its place's year alone, never from what was there before, so nothing has to be stored and a world can be opened at any date.
+- The walker counts the blocks of a section before it searches it. A section's palette is counted in one pass over its numbers (`PalettedContainer.count`), which is far cheaper than asking for every block of it; if the count says that no leaf and no bare block in it is at the wrong block for this date, the section is skipped. The section's own list of biomes says whether all its places are in full leaf, all bare, or neither; only in the last case is it searched block by block. In winter, when nothing changes for weeks, that is what a round over a bare forest costs.
+- Dynamic Trees asks its seasons mod from worldgen worker threads and in the client (the tooltip of a seed), so `TreeSeasons` keeps nothing: it reads the date from the Calendar mod, the biome from the level and the place's year from Seasons, and works the answer out each time. Where Seasons says there is no winter, and where it is summer all year, it answers with Dynamic Trees' own "no climate zone" and no season number, which makes Dynamic Trees' own code give a factor of 1 all year, instead of a special case here. Dynamic Trees' code copes with no season number (its fruit and pods then skip their season checks).
 - The biome is read as the game stores it, in cubes of 4 by 4 by 4 blocks (`getNoiseBiome`), which is the same reading the leaf blocks go by, so a tree never rests in a wood whose leaves stay. Reading the stored biome means reading the chunk, and a server hands a chunk out on its own thread only, so on a worker thread of a server the biome is worked out from the world's shape instead (`getUncachedNoiseBiome`), which is the same answer for land that is being made. Nothing here ever makes a worker thread wait for the server's thread.
 - Dynamic Trees picks its seasons mod when it loads its own settings, which can be after Dynamic Leaves has started. The supplier is offered once while the game starts and the manager is set again when a server starts, so a late read of its settings finds Dynamic Leaves.
 - Fruit hangs under a leaf block and is held up by any leaf block, bare ones too, so it does not fall by itself when its spot goes bare: the walker drops it, and a fruit that Dynamic Trees puts under a block that is already bare is noticed by that block and dropped in the next tick.
 - Snow on a crown that goes bare is not simply removed, or a forest that is caught up in winter would have no snow on its floor. It is moved down to the first block that can hold it.
 - `/dynamicleaves restore` must not make new land. A region file's header names the half-made chunks around the visited land as well as the finished ones, and asking the game for one of those in full makes it, with more half-made neighbors behind it, so a sweep would go on making land for as long as it ran. Every chunk is first opened at the lowest step (`ChunkStatus.EMPTY`), which only reads what is on disk and makes nothing, and only a chunk that was written as a finished one is asked for in full. No bare block can stand in a chunk that was never finished. Each world is written to disk before its region files are read, so that a chunk which is loaded but which nobody watches any more is swept too.
 - The leaves in the air are not a particle type of the mod's own: a particle type is an entry in a registry that a server and a client have to agree on, and these leaves are each player's own business. The client makes them itself and hands them to the game's particle engine. The game only lets a mod's pictures into the particle atlas through such a type, so the leaf pictures live among the block pictures and are drawn the way the game draws the crumbs of a broken block (`ParticleRenderType.TERRAIN_SHEET`): cut out, with the block pictures bound.
-- Dynamic Trees throws a tree away whose wood touches other wood than its parent and child, so two limbs can never lie side by side or right above each other. That is why the layers turn (east-west, then north-south), and why the shape tool refuses to put wood next to wood.
-- Dynamic Trees lets a branch end rot away when no leaf block is next to it, and it takes leaves out again deep inside a crown. The shape tool models that (`tools/limbs/jocode.py`) and cuts such ends back, so a stored shape stands in the game exactly as it was made.
-- The game applies reload listeners in the order they were added. Dynamic Leaves adds its shape loader at the lowest priority, so it runs after Dynamic Trees has read its shapes and species, and a test holds that it does.
-- A game test's area is walled in five blocks high, four blocks from its middle. A limb four blocks long under the wall's top ends inside the wall, so the tests that compare a tree with its code plant it on a block of soil above the wall.
 - The link to Distant Horizons is called for every block of every chunk it takes in, on its own threads, about 100,000 times per chunk. The answer is one test of a block's class and, for a bare block, one lookup in a table that is written once per kind of block.
 
 ### Building
@@ -383,14 +379,6 @@ The jar is written to `build/libs/`. The build needs Java 21 and nothing else: D
 
 The pictures of the leaves in the air are drawn by `tools/make_leaf_particles.py` (Python 3 with Pillow). They are part of the repository; the script is only needed to change them.
 
-The tree shapes with limbs in layers are written by `tools/limbs/layers.py` (Python 3, Pillow only for its drawings). The numbers of each tree kind (height, how far the limbs reach, how the crown runs) are at the top of that file. They too are part of the repository:
-
-```
-python3 tools/limbs/layers.py stats oak            # leaf blocks, wood and ends per size, without writing
-python3 tools/limbs/layers.py preview 5 out.png oak   # a sheet of rough drawings
-python3 tools/limbs/layers.py write                # writes src/main/resources/data/dynamicleaves/tree_shapes/
-```
-
 Distant Horizons is only needed to build against, never at runtime: `libs/distanthorizons-api-3.3.3.jar` holds its API alone, nothing of it goes into Dynamic Leaves' jar, and a game without the mod never loads the class that names it.
 
 ### Testing
@@ -399,7 +387,7 @@ Distant Horizons is only needed to build against, never at runtime: `libs/distan
 ./gradlew runGameTestServer
 ```
 
-runs the 68 automatic tests (the `gametest` package) on a server without a screen: the rules for every possible set of open sides, the leaf calendar step by step, real trees of every kind planted by command and taken through a whole year, with the faces per leaf block held against limits, the bare blocks (a tree goes bare and back with nothing lost, grows in winter, is cut down bare, the light under it, places without a winter, the limits per tick), and the year of the tree itself (the season Dynamic Trees is given, fruit and snow that come down with the leaves, the shortcut over land that is already bare and what it saves, measured, the whole way out of `/dynamicleaves restore` from start to stop, and the region header the sweep goes by, read from a region file written by hand), and the limbs in layers (the shape files are read as written, Dynamic Trees holds exactly the mod's shapes, stored shapes planted in the world stand whole with level limbs on many heights and no limb that sticks out from under the crown, a young oak grows level limbs, and the setting turns it off and on), and the settings screen (every name it looks up is in the language file and fits on its row, every section and setting is described, every choice has a tooltip of its own, no number shows a long tail of digits, and `seasonSource` keeps the value it had when the game started, as the screen says).
+runs the 73 automatic tests (the `gametest` package) on a server without a screen: the rules for every possible set of open sides, the leaf calendar step by step, the pictures of the year (each keeps its share of leaves), each place's own leaf year (the calendar's year gives exactly the leaf calendar of 0.7, a short winter and a place without one are bare for 2 days, a taiga through its long winter, winter or summer all year, two windows that share a short mild spell, 120 random years each covered once and in order, and the real years of plains, taiga, beach, snowy plains and desert), real trees of every kind planted by command and taken through a whole year, with the faces per leaf block held against limits, the bare blocks (a tree goes bare and back with nothing lost, grows in winter, is cut down bare, the light under it, places without a winter, a snowy place whose trees stay bare in summer, the limits per tick), and the year of the tree itself (the season Dynamic Trees is given, each place by its own year, trees that rest in their place's winter and grow in the calendar's summer where it is winter all year, fruit and snow that come down with the leaves, the shortcut over land that is already bare and what it saves, measured, the whole way out of `/dynamicleaves restore` from start to stop, and the region header the sweep goes by, read from a region file written by hand), and the settings screen (every name it looks up is in the language file and fits on its row, every section and setting is described, every choice has a tooltip of its own, no number shows a long tail of digits, and `seasonSource` keeps the value it had when the game started, as the screen says).
 
 On GitHub the workflow `.github/workflows/build.yml` builds the mod and runs these game tests for every push and pull request, and keeps the jar as a download of the run.
 
@@ -407,7 +395,7 @@ On GitHub the workflow `.github/workflows/build.yml` builds the mod and runs the
 ./gradlew runClient -Pdynamicleaves.selfTest=true
 ```
 
-runs the self test (the `dev` package) in a real game client. It plants a fixed scene, shows it in every shape and then day by day through autumn, winter and spring, checks what the chunk builder was handed, that the player's game holds the same blocks as the server and how bright it is under the crowns, and saves pictures to `run/screenshots/`. Put Sodium into `run/mods/` to test with Sodium. On a machine without a screen:
+runs the self test (the `dev` package) in a real game client. It plants a fixed scene, shows it in every shape and then day by day through autumn, winter and spring, checks what the chunk builder was handed, that the player's game holds the same blocks as the server, cuts every place's year the same way and finds the scene's place where each look expects it, and how bright it is under the crowns, and saves pictures to `run/screenshots/`. Put Sodium into `run/mods/` to test with Sodium. On a machine without a screen:
 
 ```
 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x900x24" ./gradlew runClient -Pdynamicleaves.selfTest=true
@@ -415,14 +403,21 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x900x24" ./gradlew runClie
 
 The result is the line with `[Dynamic Leaves self test] RESULT:` in the log.
 
-To look at tree shapes in the game there is a photo session (`dev.DevTreeShow`): it plants the trees a file lists on flat land and photographs them from the camera spots and on the dates the file lists.
+To look at trees in the game there is a photo session (`dev.DevTreeShow`): it plants the trees a file lists on flat land and photographs them from the camera spots and on the dates the file lists. The file is written by hand, one thing per line:
 
 ```
-python3 tools/limbs/layers.py show build/tree-show.txt oak:5:0 oak:8:0 birch:6:0 date=summer-7 date=winter-1
+tree dynamictrees:oak JJJJOOP07+vU 0 -13 0     species, growth code, x, z, quarter turns
+view front 0.5 -55 8.5 180 -5                  name, then place and where to look (as for /tp)
+date summer 7                                  a date of the Calendar mod
+```
+
+A growth code is one of Dynamic Trees' own stored shapes (`trees/<mod>/jo_codes/<species>.txt` in its jar, one per line after the `radius:`). Then:
+
+```
 ./gradlew runClient -Pdynamicleaves.show=build/tree-show.txt
 ```
 
-`oak:5:0` is the oak of size 5 with number 0. The pictures are `run/screenshots/show-<date>-<tree>-<view>.png`, and the log ends with `[Dynamic Leaves tree show] RESULT: DONE`.
+The pictures are `run/screenshots/show-<date>-<view>.png`, and the log ends with `[Dynamic Leaves tree show] RESULT: DONE`.
 
 ### Versions
 
