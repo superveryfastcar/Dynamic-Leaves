@@ -39,7 +39,7 @@ public final class SettingsScreenGameTests {
         List<String> problems = new ArrayList<>(SettingsScreenCheck.problems(DynamicLeaves.MOD_ID, FILES));
         problems.addAll(SettingsScreenCheck.unlistedFiles(DynamicLeaves.MOD_ID, FILES));
         if (!problems.isEmpty()) {
-            helper.fail("The settings screen has problems:\n" + String.join("\n", problems));
+            helper.fail(SettingsScreenCheck.failureMessage(problems));
         }
         helper.succeed();
     }
@@ -47,8 +47,9 @@ public final class SettingsScreenGameTests {
     /**
      * {@code seasonSource} is marked as needing a game restart, so the
      * settings screen says so after a change, and the mod really keeps to
-     * the value it started with: Dynamic Trees took its season source when
-     * the game started, and Dynamic Leaves cannot hand it back.
+     * the value it started with: Dynamic Leaves signed up with Dynamic Trees
+     * (or did not) when the game started, and Dynamic Trees cannot take a
+     * sign-up back.
      *
      * <p>The test changes the setting the way the settings screen does
      * ({@code set()}), checks that {@link DynamicLeavesConfig#seasonSource()}
@@ -66,8 +67,8 @@ public final class SettingsScreenGameTests {
         try {
             DynamicLeavesConfig.SEASON_SOURCE.set(!before);
             helper.assertTrue(DynamicLeavesConfig.seasonSource() == atStart,
-                    "seasonSource() followed a change made while the game runs, but Dynamic Trees keeps the source"
-                            + " it took when the game started");
+                    "seasonSource() followed a change made while the game runs, but Dynamic Leaves' sign-up with"
+                            + " Dynamic Trees cannot change until the game starts again");
         } finally {
             DynamicLeavesConfig.SEASON_SOURCE.set(before);
         }

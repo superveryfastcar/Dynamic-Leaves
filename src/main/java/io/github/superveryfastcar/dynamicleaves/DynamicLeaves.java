@@ -10,6 +10,7 @@ import io.github.superveryfastcar.dynamicleaves.tree.LayeredLimbs;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.Restore;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
+import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.EventPriority;
@@ -166,13 +167,20 @@ public final class DynamicLeaves {
         if (config.getSpec() != DynamicLeavesConfig.SPEC) {
             return;
         }
-        LeafWalker.setSettings(DynamicLeavesConfig.walkSettings());
+        WalkSettings walk = DynamicLeavesConfig.walkSettings();
+        LeafWalker.setSettings(walk);
         LayeredLimbs.settingChanged();
+        // The file is read on a thread of its own (or on the settings screen's); the
+        // restore and the players are looked after on the server's thread.
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (server != null && walk.enabled()) {
+            // Switched on while /dynamicleaves restore may run: the walkers wait
+            // for it (LeafWalker.bareBlocksNow), and whoever started it is told.
+            server.execute(Restore::bareBlocksSwitchedOn);
+        }
         if (!LeafCalendar.setServerSettings(DynamicLeavesConfig.seasonSettings())) {
             return;
         }
-        // The file is read on a thread of its own; players are written to on the server's thread.
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
         if (server != null) {
             server.execute(() -> DynamicLeavesNetwork.sendToAll(server));
         }

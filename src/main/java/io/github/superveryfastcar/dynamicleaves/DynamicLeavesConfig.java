@@ -101,7 +101,7 @@ public final class DynamicLeavesConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
 
         b.comment("The leaf calendar: when the trees of Dynamic Trees lose their leaves and get them back.",
-                  "These are rules of the world. On a server they are the same for every player.",
+                  "These are rules of the world. On a server only the server's own file counts: it sends them to every player.",
                   "Changes to this file are used as soon as it is saved.",
                   "Days are days of the Calendar mod. Parts of a day are allowed (0.5 is half a day).")
          .push("leafCalendar");
@@ -114,12 +114,13 @@ public final class DynamicLeavesConfig {
                                 "On the last of them every tree is in full leaf. Not more than spring is long.")
                 .defineInRange("returnDays", standard.returnDays(), SeasonSettings.MIN_DAYS, SeasonSettings.MAX_DAYS);
         TREE_DAYS = b.comment("How many of those days a single tree takes to lose its leaves, or to grow them.",
-                              "Lower than fallDays and returnDays, so that not all trees change at once:",
-                              "kinds start on different days (see kinds) and trees start a little apart (see shiftDays).",
+                              "Lower than \"Days of leaf fall\" (fallDays) and \"Days of new leaves\" (returnDays), so that not all",
+                              "trees change at once: kinds start on different days (see \"Kinds of leaves that fall\", kinds)",
+                              "and trees start a little apart (see \"Trees start apart\", shiftDays).",
                               "A tree that starts late takes fewer days, so that it is done in time.")
                 .defineInRange("treeDays", standard.treeDays(), SeasonSettings.MIN_DAYS, SeasonSettings.MAX_DAYS);
         BUD_DAYS = b.comment("In spring a tree first shows buds on its twigs and no leaves.",
-                             "This many of its days (treeDays) go to the buds. 0: leaves at once.")
+                             "This many of its days (\"Days one tree takes\", treeDays) go to the buds. 0: leaves at once.")
                 .defineInRange("budDays", standard.budDays(), 0.0, SeasonSettings.MAX_EXTRA_DAYS);
         SHIFT_DAYS = b.comment("Trees of the same kind do not start on the same hour. Depending on where it stands,",
                                "a tree starts up to this many days after its kind's day. 0: all at once.")
@@ -162,7 +163,9 @@ public final class DynamicLeavesConfig {
          .push("bareBranches");
         BARE_BLOCKS = b.comment("false: leaf blocks are never swapped. Bare trees then still give shade, hold snow and stop arrows.",
                                 "Bare blocks already in the world are turned back into leaf blocks as players come near.",
-                                "Set this to false and visit your land before you take the mod out of a world.")
+                                "Set this to false and visit your land before you take the mod out of a world.",
+                                "While /dynamicleaves restore runs, bare blocks stay off even if this is true; they come back",
+                                "once the restore has finished or is stopped.")
                 .define("bareBlocks", walk.enabled());
         CHUNKS_PER_TICK = b.comment("The most chunks the server looks at in one tick. Most are done at a glance.")
                 .defineInRange("chunksPerTick", walk.chunksPerTick(), WalkSettings.MIN_CHUNKS, WalkSettings.MAX_CHUNKS);
@@ -196,7 +199,7 @@ public final class DynamicLeavesConfig {
         GROWTH_IN_WINTER = b.comment("true: trees grow, drop seeds and bear fruit in winter as in the rest of the year.",
                                      "false: in winter a tree rests. Nothing grows, no seed falls from a crown by itself,",
                                      "and fruit that still hangs withers. Only where there is a winter.",
-                                     "Needs seasonSource.")
+                                     "Needs \"Seasons for Dynamic Trees\" to be on (seasonSource = true).")
                 .define("growthInWinter", false);
         LAYERED_LIMBS = b.comment("false (the default): the trees are shaped as Dynamic Trees shapes them.",
                                   "true: oaks and birches get limbs in layers, as on a real tree: level limbs that leave the",
@@ -241,9 +244,13 @@ public final class DynamicLeavesConfig {
      * Whether Dynamic Leaves tells Dynamic Trees what the season is, as the
      * file had it when the game started.
      *
-     * <p>Dynamic Trees takes its season source when the game starts, and
-     * Dynamic Leaves cannot hand it back while the game runs, so the setting
-     * is marked as needing a game restart (the settings screen says so). For
+     * <p>Dynamic Leaves signs up with Dynamic Trees once, when the game
+     * starts ({@code registerSeasonManager}), and Dynamic Trees has no way to
+     * take a sign-up back; it then picks among the mods signed up each time
+     * one of its settings files is loaded, so at every world start. A change
+     * while the game runs could therefore only ever work one way, and the
+     * setting is marked as needing a game restart (the settings screen says
+     * so). For
      * such a setting NeoForge keeps the first value read with {@code get()}
      * until the game ends, whatever the screen or the file says since: the
      * first read is the one when the game starts ({@link

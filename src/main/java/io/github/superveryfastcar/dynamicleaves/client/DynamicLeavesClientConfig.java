@@ -112,13 +112,15 @@ public final class DynamicLeavesClientConfig {
                               "every leaf block.",
                               "6: the leaves of no block ever cost more than in the unmodded game, and most cost less.",
                               "Higher: richer tips of the crown (a second leaf card, clumps that sit on a stick), for strong computers.",
-                              "The small branches of bare trees are not leaves and are counted apart: see twigForks.")
+                              "The small branches of bare trees are not leaves and are counted apart: see \"Thinner twigs per branch\"",
+                              "(twigForks).")
                 .defineInRange("maxFaces", standard.maxFaces(), ShapeSettings.MIN_FACES, ShapeSettings.MAX_FACES);
         WINTER_TWIGS = b.comment("Small branches on trees that have lost their leaves, in the bark of the tree: one main twig",
-                                 "that grows out of the wood, with thinner twigs that leave it (see twigForks).",
+                                 "that grows out of the wood, with thinner twigs that leave it (see \"Thinner twigs per branch\", twigForks).",
                                  "NONE: a bare tree shows the branches of Dynamic Trees only.",
                                  "NEAR: a small branch wherever a leaf block touches a branch.",
-                                 "MORE: also on leaf blocks deeper in the crown (see twigDepth). A denser winter crown.",
+                                 "MORE: also on leaf blocks deeper in the crown (see \"More branches: from depth\", twigDepth).",
+                                 "A denser winter crown.",
                                  "In spring the same small branches carry a bud, and then the first leaves.")
                 .defineEnum("winterTwigs", standard.winterTwigs());
         TWIG_FORKS = b.comment("How many thinner twigs leave the main twig of a small branch, each in another direction.",
@@ -131,10 +133,11 @@ public final class DynamicLeavesClientConfig {
         b.comment("The numbers the shapes are drawn by. A block has 16 pixels from one side to the other.")
          .push("numbers");
         TIP_SIDES = b.comment("A leaf block with at least this many of its six sides open counts as a tip of the crown.",
-                              "Tips get a second leaf card where maxFaces allows (BUSHY, MIXED) or become a clump (TUFTS).")
+                              "Tips get a second leaf card where \"Most faces per leaf block\" (maxFaces) allows (BUSHY, MIXED)",
+                              "or become a clump (TUFTS).")
                 .defineInRange("tipSides", standard.tipSides(), 1, 6);
         CLUMP_SIDES = b.comment("A leaf block with at least this many sides open is an outermost tip and becomes a small",
-                                "clump of leaves on its branch (TUFTS, MIXED). Not below tipSides.")
+                                "clump of leaves on its branch (TUFTS, MIXED). Not below \"Open sides of a tip\" (tipSides).")
                 .defineInRange("clumpSides", standard.clumpSides(), 1, 6);
         CARD_WIDTH = b.comment("How wide a leaf card is, in pixels. Above 16 it reaches out of its block.")
                 .defineInRange("cardWidth", standard.cardWidth(), ShapeSettings.MIN_CARD, ShapeSettings.MAX_CARD);
@@ -146,20 +149,22 @@ public final class DynamicLeavesClientConfig {
                 .defineInRange("tipSize", standard.tipSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
         CLUMP_SIZE = b.comment("MIXED: the size of an outermost tip's clump, in pixels.")
                 .defineInRange("clumpSize", standard.clumpSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
-        TWIG_DEPTH = b.comment("winterTwigs = MORE: Dynamic Trees gives every leaf block a number for how well it is supplied,",
+        TWIG_DEPTH = b.comment("Only with \"Small branches in winter\" set to More (winterTwigs = MORE).",
+                               "Dynamic Trees gives every leaf block a number for how well it is supplied,",
                                "1 at the far edge of the crown and higher toward the twig. A leaf block with this number",
                                "or more gets a small branch even if it touches no wood. It grows out of the leaf block it",
                                "hangs on to, and is thinner than one that grows out of wood.")
                 .defineInRange("twigDepth", standard.twigDepth(), ShapeSettings.MIN_DEPTH, ShapeSettings.MAX_DEPTH);
         FIRST_SIZE = b.comment("Spring: the size of the small clump of first leaves on a leaf block, in pixels.")
                 .defineInRange("firstSize", standard.firstSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
-        HALF_SIZE = b.comment("Spring: the size of the clump of half-grown leaves, in pixels. Not below firstSize.")
+        HALF_SIZE = b.comment("Spring: the size of the clump of half-grown leaves, in pixels. Not below",
+                             "\"First leaves: clump size\" (firstSize).")
                 .defineInRange("halfSize", standard.halfSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
         BUD_SIZE = b.comment("Spring: the size of the bud at the end of a small branch in the days before the first leaves,",
                              "in pixels. 0: no buds. (1 and 2 are read as 3: a bud as thin as its twig could not be seen.)")
                 .defineInRange("budSize", standard.budSize(), 0, ShapeSettings.MAX_BUD);
         FALL_SIZE = b.comment("Autumn: the size of the clump a leaf block shrinks to when most of its leaves are gone, in pixels.",
-                              "Not below lastSize.")
+                              "Not below \"Last leaves: clump size\" (lastSize).")
                 .defineInRange("fallSize", standard.fallSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
         LAST_SIZE = b.comment("Autumn: the size of the small clump of last leaves before a leaf block is bare, in pixels.")
                 .defineInRange("lastSize", standard.lastSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
@@ -179,11 +184,13 @@ public final class DynamicLeavesClientConfig {
                                   "but fewer close by, because the places are drawn from a larger space.")
                 .defineInRange("distance", fall.distance(), FallSettings.MIN_DISTANCE, FallSettings.MAX_DISTANCE);
         FALL_MOST = b.comment("How many leaves may be on their way at once. 200 cost about as much as light rain.",
-                              "0: none, and nothing is looked at either, the same as fallingLeaves = false.")
+                              "0: none, and nothing is looked at either, the same as switching \"Falling leaves\" off",
+                              "(fallingLeaves = false).")
                 .defineInRange("most", fall.most(), FallSettings.MIN_MOST, FallSettings.MAX_MOST);
         FALL_BURST = b.comment("How many leaves a leaf block lets go in the moment it thins, shrinks or goes bare, so that the",
-                               "change is not a sudden swap. Only for leaf blocks within 'distance' that the player is looking",
-                               "toward, and never more leaves than 'most' allows. 0: none, and nothing is looked at for it.")
+                               "change is not a sudden swap. Only for leaf blocks within \"How far from you (blocks)\" (distance) that the",
+                               "player is looking toward, and never more leaves than \"Most leaves in the air\" (most) allows.",
+                               "0: none, and nothing is looked at for it.")
                 .defineInRange("burst", fall.burst(), FallSettings.MIN_BURST, FallSettings.MAX_BURST);
         b.pop();
 

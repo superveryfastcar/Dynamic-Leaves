@@ -131,7 +131,7 @@ Dynamic Leaves tells Dynamic Trees what the season is, so the trees live by the 
 | Command | What it does |
 | --- | --- |
 | `/dynamicleaves status` | Where the leaf calendar stands, and what the server has done to the blocks of this world so far. |
-| `/dynamicleaves bare on` / `off` | Switches `bareBlocks` on or off and writes it to the settings file. `on` is refused while a sweep runs. |
+| `/dynamicleaves bare on` / `off` | Switches `bareBlocks` on or off and writes it to the settings file. `on` is refused while a sweep runs. Switched on some other way during a sweep (on the settings screen or in the file), the bare blocks wait until the sweep has finished or is stopped. |
 | `/dynamicleaves restore` | Gives every chunk that was ever written to disk its leaf blocks back, a few chunks per tick, and says how far it is while it runs. Switches `bareBlocks` off first. |
 | `/dynamicleaves restore <chunks>` | The same with another number of chunks per tick, 1 to 64 (4 by default). |
 | `/dynamicleaves restore status` / `stop` | How far the sweep is, and stopping it. |
@@ -174,7 +174,7 @@ The leaves in the air cost about as much as light rain at the default settings, 
 
 ## Settings
 
-There are two files. Both can also be changed in the game under Mods, Dynamic Leaves, Config, and both take effect as soon as they are changed, except `seasonSource`, which takes effect when the game is started again.
+There are two files. Both can also be changed in the game under Mods, Dynamic Leaves, Config, and both take effect as soon as they are changed, except `seasonSource`, which takes effect when the game is started again. On a server only the server's `dynamicleaves-common.toml` counts (it sends the leaf calendar to every player), so a player who changes the world settings on the screen there changes only their own worlds; the look in `dynamicleaves-client.toml` is always the player's own.
 
 ### The look: `config/dynamicleaves-client.toml`
 
@@ -242,7 +242,7 @@ If the fall or the return is set longer than autumn or spring are in the Calenda
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `bareBlocks` | `true` | `false`: leaf blocks are never swapped. Bare trees are then only drawn bare: they still give shade, hold snow and stop arrows. Bare blocks already in the world are turned back into leaf blocks as players come near. |
+| `bareBlocks` | `true` | `false`: leaf blocks are never swapped. Bare trees are then only drawn bare: they still give shade, hold snow and stop arrows. Bare blocks already in the world are turned back into leaf blocks as players come near. While `/dynamicleaves restore` runs, bare blocks stay off even if this is `true`, and come back once it is done. |
 | `chunksPerTick` | `64` | The most chunks the server looks at in one tick. Most are done at a glance: a chunk without leaves, or one where nothing can be wrong at this time of year, costs next to nothing. |
 | `changesPerTick` | `300` | The most blocks the server swaps in one tick. Every swap is sent to the players in view, whose games then work out the light anew. Lower this if players stutter when leaves fall; raise it if bare forests take too long to let the light through. |
 | `millisPerTick` | `1.0` | The most time the server spends on this in one tick, in thousandths of a second. A tick lasts 50. |
@@ -253,7 +253,7 @@ If the fall or the return is set longer than autumn or spring are in the Calenda
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `seasonSource` | `true` | `true`: Dynamic Leaves tells Dynamic Trees what the season is, so its trees rest in winter and bear fruit in season. `false`: Dynamic Trees is left as it is. A change takes effect when the game is started again (the settings screen says so): Dynamic Trees takes its season source when the game starts. |
+| `seasonSource` | `true` | `true`: Dynamic Leaves tells Dynamic Trees what the season is, so its trees rest in winter and bear fruit in season. `false`: Dynamic Trees is left as it is. A change takes effect when the game is started again (the settings screen says so): Dynamic Leaves signs up with Dynamic Trees once, when the game starts, and Dynamic Trees cannot take a sign-up back (it picks among the mods signed up each time a world opens). |
 | `growthInWinter` | `false` | `true`: trees grow, drop seeds and bear fruit in winter as in the rest of the year. `false`: in winter a tree rests. Only where there is a winter, and only with `seasonSource`. |
 | `layeredLimbs` | `false` | `false`: trees are shaped as Dynamic Trees shapes them. `true`: oak, birch and every other tree with a shape file get limbs in layers (see [Limbs in layers](#limbs-in-layers)): new land is planted with Dynamic Leaves' shapes, and saplings grow level limbs. Trees that already stand keep their wood either way. |
 
@@ -312,7 +312,8 @@ In summer there is nothing to do: no tree holds a bare block then. The sweep loa
 | 0.4.0 | The rest of the year: leaves that drift down while they fall, trees that rest in winter and bear fruit in season, fruit and snow that come down with the leaves, `/dynamicleaves restore`, and far crowns that keep their leaves under Distant Horizons. |
 | 0.5.0 | A better bare tree and a better fall: small branches in the tree's own bark instead of flat twig pictures, leaf blocks that get smaller as their leaves fall, and leaves let go by a leaf block that changes in view. |
 | 0.6.0 | Trees shaped after real trees: level limbs in layers for oak and birch, leaves that thin from the outside of their picture, short upright twigs on bare trees. |
-| 0.7.0 | The name Dynamic Leaves (this version), and Dynamic Trees' own branches again by default; the limbs in layers stay as a setting. |
+| 0.7.0 | The name Dynamic Leaves, and Dynamic Trees' own branches again by default; the limbs in layers stay as a setting. |
+| 0.7.1 | The settings screen (this version): every name readable and in full, and it says when a change takes effect. |
 
 Ideas for later: a season color of its own for the far crowns of Distant Horizons, and leaves that gather on the ground.
 
@@ -398,7 +399,7 @@ Distant Horizons is only needed to build against, never at runtime: `libs/distan
 ./gradlew runGameTestServer
 ```
 
-runs the 68 automatic tests (the `gametest` package) on a server without a screen: the rules for every possible set of open sides, the leaf calendar step by step, real trees of every kind planted by command and taken through a whole year, with the faces per leaf block held against limits, the bare blocks (a tree goes bare and back with nothing lost, grows in winter, is cut down bare, the light under it, places without a winter, the limits per tick), and the year of the tree itself (the season Dynamic Trees is given, fruit and snow that come down with the leaves, the shortcut over land that is already bare and what it saves, measured, the whole way out of `/dynamicleaves restore` from start to stop, and the region header the sweep goes by, read from a region file written by hand), and the limbs in layers (the shape files are read as written, Dynamic Trees holds exactly the mod's shapes, stored shapes planted in the world stand whole with level limbs on many heights and no limb that sticks out from under the crown, a young oak grows level limbs, and the setting turns it off and on), and the settings screen (every name it looks up is in the language file, every section and setting is described, no number shows a long tail of digits, and `seasonSource` keeps the value it had when the game started, as the screen says).
+runs the 68 automatic tests (the `gametest` package) on a server without a screen: the rules for every possible set of open sides, the leaf calendar step by step, real trees of every kind planted by command and taken through a whole year, with the faces per leaf block held against limits, the bare blocks (a tree goes bare and back with nothing lost, grows in winter, is cut down bare, the light under it, places without a winter, the limits per tick), and the year of the tree itself (the season Dynamic Trees is given, fruit and snow that come down with the leaves, the shortcut over land that is already bare and what it saves, measured, the whole way out of `/dynamicleaves restore` from start to stop, and the region header the sweep goes by, read from a region file written by hand), and the limbs in layers (the shape files are read as written, Dynamic Trees holds exactly the mod's shapes, stored shapes planted in the world stand whole with level limbs on many heights and no limb that sticks out from under the crown, a young oak grows level limbs, and the setting turns it off and on), and the settings screen (every name it looks up is in the language file and fits on its row, every section and setting is described, every choice has a tooltip of its own, no number shows a long tail of digits, and `seasonSource` keeps the value it had when the game started, as the screen says).
 
 On GitHub the workflow `.github/workflows/build.yml` builds the mod and runs these game tests for every push and pull request, and keeps the jar as a download of the run.
 

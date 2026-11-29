@@ -924,9 +924,13 @@ public final class TreeYearGameTests {
      * {@link #theSweepRestoresLeaves}. What is tested here is the command
      * and the state around it.</p>
      *
-     * <p>In a batch of its own, because it writes the settings file, and
-     * a settings file that is written again hands the walker new settings
-     * from under any test that is in the middle of something.</p>
+     * <p>In a batch of its own, because it changes the settings (the
+     * commands also write the settings file, as they do in a game), and
+     * changed settings hand the walker new settings from under any test
+     * that is in the middle of something. The settings screen's part is
+     * played without writing the file (see
+     * {@link SettingsScreenCheck#announceChange}); the file the commands
+     * wrote is put back at the end.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 600)
     public static void theRestoreCommandRunsAndStops(GameTestHelper helper) {
@@ -949,9 +953,20 @@ public final class TreeYearGameTests {
             check(said(helper, "dynamicleaves restore") >= 1, "a second /dynamicleaves restore answers");
             check(Restore.isRunning(), "and the first sweep is still the one running");
 
+            // The settings screen cannot refuse: it changes the setting and
+            // tells the mod. Then the bare blocks wait for the sweep.
+            DynamicLeavesConfig.BARE_BLOCKS.set(true);
+            SettingsScreenCheck.announceChange(DynamicLeaves.MOD_ID, DynamicLeavesConfig.SPEC);
+            check(LeafWalker.settings().enabled(), "the walkers were handed the setting from the settings screen");
+            check(!LeafWalker.bareBlocksNow(), "but they make no bare blocks while the sweep runs");
+
             check(said(helper, "dynamicleaves restore stop") >= 1, "/dynamicleaves restore stop answers");
             check(!Restore.isRunning(), "the sweep has stopped");
             check(Restore.progress() == null, "and there is nothing to say about one any more");
+            check(LeafWalker.bareBlocksNow(), "now the bare blocks switched on from the settings screen are back");
+            DynamicLeavesConfig.BARE_BLOCKS.set(false);
+            SettingsScreenCheck.announceChange(DynamicLeaves.MOD_ID, DynamicLeavesConfig.SPEC);
+            check(!LeafWalker.bareBlocksNow(), "and off again for the rest of the test");
 
             // Now it may be switched back on.
             check(said(helper, "dynamicleaves bare on") >= 1, "/dynamicleaves bare on answers again");
