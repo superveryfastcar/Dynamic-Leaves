@@ -55,5 +55,11 @@
   "dynamicleaves.configuration.chunksPerTick": "Most chunks looked at per tick",
   "dynamicleaves.configuration.changesPerTick": "Most blocks swapped per tick",
   "dynamicleaves.configuration.millisPerTick": "Most time per tick (thousandths of a second)",
+  "dynamicleaves.configuration.twigsBurn": "How easily bare twigs burn",
+  "dynamicleaves.configuration.twigsSpreadFire": "Fire spreading near twigs",
+  "dynamicleaves.configuration.trees": "Trees through the year",
+  "dynamicleaves.configuration.seasonSource": "Seasons for Dynamic Trees",
+  "dynamicleaves.configuration.growthInWinter": "Trees grow in winter too",
+  "dynamicleaves.configuration.layeredLimbs": "Limbs in layers",
   "block.dynamicleaves.bare_leaves": "Bare Twigs"
 }

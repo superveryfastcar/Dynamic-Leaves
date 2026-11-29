@@ -174,7 +174,7 @@ The leaves in the air cost about as much as light rain at the default settings, 
 
 ## Settings
 
-There are two files. Both can also be changed in the game under Mods, Dynamic Leaves, Config, and both take effect as soon as they are changed.
+There are two files. Both can also be changed in the game under Mods, Dynamic Leaves, Config, and both take effect as soon as they are changed, except `seasonSource`, which takes effect when the game is started again.
 
 ### The look: `config/dynamicleaves-client.toml`
 
@@ -253,7 +253,7 @@ If the fall or the return is set longer than autumn or spring are in the Calenda
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `seasonSource` | `true` | `true`: Dynamic Leaves tells Dynamic Trees what the season is, so its trees rest in winter and bear fruit in season. `false`: Dynamic Trees is left as it is. |
+| `seasonSource` | `true` | `true`: Dynamic Leaves tells Dynamic Trees what the season is, so its trees rest in winter and bear fruit in season. `false`: Dynamic Trees is left as it is. A change takes effect when the game is started again (the settings screen says so): Dynamic Trees takes its season source when the game starts. |
 | `growthInWinter` | `false` | `true`: trees grow, drop seeds and bear fruit in winter as in the rest of the year. `false`: in winter a tree rests. Only where there is a winter, and only with `seasonSource`. |
 | `layeredLimbs` | `false` | `false`: trees are shaped as Dynamic Trees shapes them. `true`: oak, birch and every other tree with a shape file get limbs in layers (see [Limbs in layers](#limbs-in-layers)): new land is planted with Dynamic Leaves' shapes, and saplings grow level limbs. Trees that already stand keep their wood either way. |
 
@@ -398,7 +398,7 @@ Distant Horizons is only needed to build against, never at runtime: `libs/distan
 ./gradlew runGameTestServer
 ```
 
-runs the 66 automatic tests (the `gametest` package) on a server without a screen: the rules for every possible set of open sides, the leaf calendar step by step, real trees of every kind planted by command and taken through a whole year, with the faces per leaf block held against limits, the bare blocks (a tree goes bare and back with nothing lost, grows in winter, is cut down bare, the light under it, places without a winter, the limits per tick), and the year of the tree itself (the season Dynamic Trees is given, fruit and snow that come down with the leaves, the shortcut over land that is already bare and what it saves, measured, the whole way out of `/dynamicleaves restore` from start to stop, and the region header the sweep goes by, read from a region file written by hand), and the limbs in layers (the shape files are read as written, Dynamic Trees holds exactly the mod's shapes, stored shapes planted in the world stand whole with level limbs on many heights and no limb that sticks out from under the crown, a young oak grows level limbs, and the setting turns it off and on).
+runs the 68 automatic tests (the `gametest` package) on a server without a screen: the rules for every possible set of open sides, the leaf calendar step by step, real trees of every kind planted by command and taken through a whole year, with the faces per leaf block held against limits, the bare blocks (a tree goes bare and back with nothing lost, grows in winter, is cut down bare, the light under it, places without a winter, the limits per tick), and the year of the tree itself (the season Dynamic Trees is given, fruit and snow that come down with the leaves, the shortcut over land that is already bare and what it saves, measured, the whole way out of `/dynamicleaves restore` from start to stop, and the region header the sweep goes by, read from a region file written by hand), and the limbs in layers (the shape files are read as written, Dynamic Trees holds exactly the mod's shapes, stored shapes planted in the world stand whole with level limbs on many heights and no limb that sticks out from under the crown, a young oak grows level limbs, and the setting turns it off and on), and the settings screen (every name it looks up is in the language file, every section and setting is described, no number shows a long tail of digits, and `seasonSource` keeps the value it had when the game started, as the screen says).
 
 On GitHub the workflow `.github/workflows/build.yml` builds the mod and runs these game tests for every push and pull request, and keeps the jar as a download of the run.
 

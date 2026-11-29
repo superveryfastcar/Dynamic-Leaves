@@ -140,17 +140,18 @@ public final class TreeSeasons implements SeasonManager {
      * setting {@code seasonSource} is off. Called after the settings
      * files have been read and again before a world starts.
      *
-     * <p>{@link #offer} is done again here, because the setting
-     * {@code seasonSource} may have been switched on since: a setting
-     * that is switched on and then needs the game restarted to take
-     * effect is a setting that looks broken.</p>
+     * <p>The setting {@code seasonSource} keeps the value it had when the
+     * game started (it needs a game restart, see
+     * {@link DynamicLeavesConfig#seasonSource}): Dynamic Leaves cannot hand
+     * the season back to Dynamic Trees while the game runs. So the offer
+     * made then still stands, and this only puts Dynamic Leaves back in
+     * place in case Dynamic Trees picked another source in between.</p>
      */
     public static void install() {
         if (!DynamicLeavesConfig.seasonSource()) {
             say("Dynamic Leaves does not tell Dynamic Trees the season (setting seasonSource is off).");
             return;
         }
-        offer();
         String preferred = preferredSeasonMod();
         if (!ANY.equals(preferred) && !DynamicLeaves.MOD_ID.equals(preferred)) {
             say(NONE.equals(preferred)

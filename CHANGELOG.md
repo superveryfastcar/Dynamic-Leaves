@@ -3,6 +3,24 @@
 All notable changes to Foliage, newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.7.1
+
+The in-game settings screen (Mods > Dynamic Leaves > Config) shows a name
+for every setting and tells the truth about when a change takes effect.
+
+- Six settings showed their raw names: `twigsBurn`, `twigsSpreadFire`, the
+  `trees` section, `seasonSource`, `growthInWinter` and `layeredLimbs`.
+- `seasonSource` is marked as taking effect when the game is started
+  again, and the screen says so after a change. That is how it already
+  worked when it was switched off (Dynamic Trees keeps the season source it
+  took when the game started); switched on, it used to take effect when
+  the next world opened, and now also waits for the game to start again,
+  so that both ways work alike.
+- Two new game tests: every name the settings screen looks up is in the
+  language file (with every section and setting described and every
+  number readable), and `seasonSource` keeps the value of the game's
+  start.
+
 ## 0.7.0
 
 The mod is now called Dynamic Leaves: the link between Dynamic Trees and

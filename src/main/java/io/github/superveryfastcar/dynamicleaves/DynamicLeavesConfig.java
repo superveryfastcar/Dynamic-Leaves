@@ -189,7 +189,9 @@ public final class DynamicLeavesConfig {
                                   "savannas), trees grow and bear all year, as in a game without seasons.",
                                   "Dynamic Trees decides which mod it listens to, in its own settings file",
                                   "(config/dynamictrees-common.toml, preferredSeasonMod): \"*\" or \"dynamicleaves\" means Dynamic Leaves.",
-                                  "false: Dynamic Trees is left as it is.")
+                                  "false: Dynamic Trees is left as it is.",
+                                  "A change takes effect when the game is started again.")
+                .gameRestart()
                 .define("seasonSource", true);
         GROWTH_IN_WINTER = b.comment("true: trees grow, drop seeds and bear fruit in winter as in the rest of the year.",
                                      "false: in winter a tree rests. Nothing grows, no seed falls from a crown by itself,",
@@ -235,7 +237,19 @@ public final class DynamicLeavesConfig {
         return new WalkSettings(BARE_BLOCKS.get(), CHUNKS_PER_TICK.get(), CHANGES_PER_TICK.get(), MILLIS_PER_TICK.get());
     }
 
-    /** Whether Dynamic Leaves tells Dynamic Trees what the season is, as the file has it now. */
+    /**
+     * Whether Dynamic Leaves tells Dynamic Trees what the season is, as the
+     * file had it when the game started.
+     *
+     * <p>Dynamic Trees takes its season source when the game starts, and
+     * Dynamic Leaves cannot hand it back while the game runs, so the setting
+     * is marked as needing a game restart (the settings screen says so). For
+     * such a setting NeoForge keeps the first value read with {@code get()}
+     * until the game ends, whatever the screen or the file says since: the
+     * first read is the one when the game starts ({@link
+     * io.github.superveryfastcar.dynamicleaves.world.TreeSeasons#offer}), so
+     * everything that asks later gets that same answer.</p>
+     */
     public static boolean seasonSource() {
         return SPEC.isLoaded() ? SEASON_SOURCE.get() : true;
     }
