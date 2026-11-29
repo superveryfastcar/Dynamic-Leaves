@@ -1,7 +1,42 @@
 # Changelog
 
-All notable changes to Foliage, newest first. The version numbers are
+All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
+
+## 0.7.1
+
+The in-game settings screen (Mods > Dynamic Leaves > Config) shows a name
+for every setting and tells the truth about when a change takes effect.
+
+- Six settings showed their raw names: `twigsBurn`, `twigsSpreadFire`, the
+  `trees` section, `seasonSource`, `growthInWinter` and `layeredLimbs`.
+- `seasonSource` is marked as taking effect when the game is started
+  again, and the screen says so after a change. Switching it off already
+  worked that way: Dynamic Leaves signs up with Dynamic Trees once, when
+  the game starts, and Dynamic Trees cannot take a sign-up back. Switching
+  it on used to take effect when the next world opened; now it also waits
+  for the game to start again, so that both ways work alike.
+- Thirteen settings have shorter names on the screen, because their old
+  names were cut off there with "...", for example "Bare trees let light
+  through" for `bareBlocks`. The names in the settings files are unchanged.
+- The two choice settings (`shape` and `winterTwigs`) have a tooltip of
+  their own that names their choices readably, and a description that
+  mentions another setting gives that setting's name on the screen too.
+- Bare blocks switched on on the settings screen (or in the file) while
+  `/dynamicleaves restore` runs no longer undo the restore: they wait until
+  the restore has finished or is stopped, and the restore says so.
+  `/dynamicleaves bare on` still refuses while it runs.
+- The page of the world's rules says that on a server only the server's
+  file counts.
+- The settings files are rewritten once when the game starts, because their
+  descriptions changed (the log says "Correcting"). The values in them stay
+  as they are, and NeoForge keeps a copy of the old file.
+- Two new game tests: every name the settings screen looks up is in the
+  language file and fits on its row (with every section and setting
+  described, every choice explained and every number readable), and
+  `seasonSource` keeps the value of the game's start. The test of
+  `/dynamicleaves restore` also switches the bare blocks on the way the
+  screen does while the restore runs.
 
 ## 0.7.0
 

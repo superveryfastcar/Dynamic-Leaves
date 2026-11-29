@@ -183,7 +183,8 @@ public final class DynamicLeavesCommand {
                         : " (leaves on the move)"))
                 .withStyle(ChatFormatting.GRAY), false);
         source.sendSuccess(() -> Component.literal("Bare blocks: "
-                + (LeafWalker.settings().enabled() ? "on" : "off")
+                + (LeafWalker.bareBlocksNow() ? "on"
+                        : LeafWalker.settings().enabled() ? "on in the settings, held off until the restore is done" : "off")
                 + ", " + counters[LeafWalker.TO_BARE] + " made bare and " + counters[LeafWalker.TO_LEAF]
                 + " made leaves again since the world started, "
                 + counters[LeafWalker.CHUNKS_LOOKED] + " chunks looked at, "

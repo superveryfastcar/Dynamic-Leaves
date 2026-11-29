@@ -271,6 +271,32 @@ public final class LeafWalker {
     }
 
     /**
+     * The settings the walkers go by now: the settings in use, but with the
+     * bare blocks held off while {@code /dynamicleaves restore} runs. The
+     * restore gives every leaf back in a single pass over the world and
+     * does not come back, so bare blocks switched on behind it would leave
+     * the land it has passed with leaves and the land ahead of it bare
+     * again. {@code /dynamicleaves bare on} refuses during a restore, but
+     * the settings screen and the file cannot, so the walkers wait instead:
+     * once the restore has finished or been stopped, these settings change,
+     * the walkers start a new round and make the bare blocks.
+     */
+    private static WalkSettings inForce() {
+        WalkSettings wanted = settings;
+        return wanted.enabled() && Restore.isRunning()
+                ? new WalkSettings(false, wanted.chunksPerTick(), wanted.changesPerTick(), wanted.millisPerTick())
+                : wanted;
+    }
+
+    /**
+     * Whether the walkers make bare blocks now: the setting, unless a
+     * running restore holds them off (see {@link #inForce}).
+     */
+    public static boolean bareBlocksNow() {
+        return inForce().enabled();
+    }
+
+    /**
      * For tests: makes every walker go by the given leaf calendar instead
      * of the world's date, or by the date again (null).
      */
@@ -340,7 +366,7 @@ public final class LeafWalker {
             return state;
         }
         LeafClock clock = of(level).clock();
-        boolean enabled = settings.enabled();
+        boolean enabled = bareBlocksNow();
         // The cheap questions first; the biome is only read if the answer hangs on it.
         boolean bare = enabled && !clock.allFull() && clock.schedule(block) != null
                 && SpotRule.bare(clock, true, block, winterAt(level, pos), pos.getX(), pos.getY(), pos.getZ(),
@@ -392,7 +418,7 @@ public final class LeafWalker {
     // ------------------------------------------------------------------
 
     private void tick() {
-        WalkSettings limits = settings;
+        WalkSettings limits = inForce();
         LeafClock now = clockNow();
         clock = now;
         // A new step of the calendar, new rules or new settings: every chunk in reach gets a look.
@@ -846,7 +872,7 @@ public final class LeafWalker {
         long before = toBare + toLeaf;
         changesLeft = Integer.MAX_VALUE;
         resumeChunk = Long.MIN_VALUE;
-        walkChunk(chunk, holder, settings.enabled(), Long.MAX_VALUE);
+        walkChunk(chunk, holder, bareBlocksNow(), Long.MAX_VALUE);
         return (int) (toBare + toLeaf - before);
     }
 
@@ -874,7 +900,7 @@ public final class LeafWalker {
         long keptChunk = resumeChunk;
         int keptSection = resumeSection;
         resumeChunk = Long.MIN_VALUE;
-        walkChunk(chunk, holder, settings.enabled(), Long.MAX_VALUE);
+        walkChunk(chunk, holder, bareBlocksNow(), Long.MAX_VALUE);
         resumeChunk = keptChunk;
         resumeSection = keptSection;
         // Every swap has marked the chunk as changed already

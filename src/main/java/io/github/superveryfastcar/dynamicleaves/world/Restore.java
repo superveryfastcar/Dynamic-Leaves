@@ -146,6 +146,9 @@ public final class Restore {
     private long startedAt;
     private int ticks;
 
+    /** Whether the sweep has said that bare blocks switched on behind it wait for it. */
+    private boolean toldBareWaits;
+
     private Restore(MinecraftServer server, Listener listener, int chunksPerTick) {
         this.server = server;
         this.listener = listener;
@@ -193,6 +196,21 @@ public final class Restore {
     /** Stops the sweep. Everything already swept stays swept. */
     public static void stop() {
         running = null;
+    }
+
+    /**
+     * Tells whoever started the sweep, once per sweep, that the bare blocks
+     * were switched on in the settings while it runs, and that they wait
+     * for it ({@link LeafWalker#bareBlocksNow}). Nothing happens if no
+     * sweep runs. Called on the server's thread.
+     */
+    public static void bareBlocksSwitchedOn() {
+        Restore restore = running;
+        if (restore != null && !restore.toldBareWaits) {
+            restore.toldBareWaits = true;
+            restore.listener.say("Bare blocks were switched on in the settings. They stay off until this restore "
+                    + "has finished or is stopped, and then come back.");
+        }
     }
 
     /** Called when the server stops, so that nothing is left over. */
@@ -407,7 +425,11 @@ public final class Restore {
         running = null;
         listener.say("Leaves restored: " + at.chunksVisited() + " chunks looked at, " + at.blocksRestored()
                 + " bare blocks turned back into leaves, in " + at.seconds() + " seconds. "
-                + "Dynamic Leaves can be taken out of this world now.");
+                + (LeafWalker.settings().enabled()
+                        ? "But the bare blocks are switched on in the settings, so leaf spots near players go bare "
+                                + "again now: switch them off (/dynamicleaves bare off) and restore again before "
+                                + "taking Dynamic Leaves out of this world."
+                        : "Dynamic Leaves can be taken out of this world now."));
         DynamicLeaves.LOGGER.info("Dynamic Leaves restored {} blocks in {} chunks.", at.blocksRestored(), at.chunksVisited());
     }
 
