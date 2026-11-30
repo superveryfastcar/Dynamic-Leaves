@@ -59,6 +59,15 @@ Owner's words of 2026-11-29, on the list of leftover code (fixed, built in
 13. On a decision card: where it is winter all year, trees grow in the
     calendar's summer.
 
+Owner's answer of 2026-11-30, on a decision card (fixed, built in 0.8.1):
+
+14. "Yes, keep the mixin": Dynamic Leaves may patch Dynamic Trees with one
+    small mixin (`DynamicLeavesBlockMixin`, right after the write in
+    `DynamicLeavesBlock.updateHydro`), so the players' games get every new
+    leaf distance and draw no leaf a stage off. It must stay optional: if
+    Dynamic Trees changes that code, the patch is left out, the log says so
+    once, and the mod works as it did before 0.8.1.
+
 On decision cards (2026-11-27, open; built on Claude's pick until answered):
 
 - Winter leaf spot: placeholder block with twigs near branches (pick),
@@ -91,7 +100,8 @@ falling leaves are particles.
 - The placeholder is a second leaf kind of the same Dynamic Trees family, so
   Dynamic Trees sees leaves (no rot, no regrowth) while the game sees
   something close to air.
-- No mixins into Dynamic Trees or Sodium.
+- No mixins into Sodium. Into Dynamic Trees only the one small, optional
+  patch of decision 14 (since 0.8.1).
 
 ## Stages
 
@@ -396,9 +406,11 @@ cost that none of them is left.
   writes without telling the players. A player's game can so hold an old
   number for a few leaf blocks, and draw them one step of the leaf
   calendar off until the block is next swapped or sent. Seen in the self
-  test: 6 of 1,610 spots. Left as it is (no mixin into Dynamic Trees); a
-  bare block does tell the players (`appearanceChangesWithHydro`), because
-  there the change can swap the block.
+  test: 6 of 1,610 spots. Left as it was then (no mixin into Dynamic
+  Trees); a bare block does tell the players (`appearanceChangesWithHydro`),
+  because there the change can swap the block. Since 0.8.1 the patch of
+  decision 14 passes every new number on, and the 0.8.1 self test found
+  no player's copy that differs (0 of 1,597 checked).
 - **A crown in leaf never comes to rest** under Dynamic Trees' ageing:
   leaves at the rim grow and die at random. Tests that compare a tree
   before and after settle the supply numbers with `updateHydro` alone.
