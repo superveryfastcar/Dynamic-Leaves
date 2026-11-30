@@ -19,8 +19,11 @@ the settings or in how the trees look.
   and, when autumn came, draw a leaf as bare that the server still keeps
   as a leaf block, or as leafy where the server has made it bare (and
   the same in spring). Dynamic Leaves now passes every new number on to
-  the players who see the leaf, for every kind of leaves that goes bare.
-  This is the mod's first patch into Dynamic Trees (a mixin, after the
+  the players who see the leaf, for every kind of leaves that goes bare,
+  and to the server's walker: if the new number asks for the other block
+  of the pair, the walker swaps it in the next tick, so the server agrees
+  with what the players see at once instead of at the next step of the
+  leaf calendar. This is the mod's first patch into Dynamic Trees (a mixin, after the
   write in `DynamicLeavesBlock.updateHydro`). If a later Dynamic Trees
   changes that code, the patch is left out, the log says so once at the
   start, and a few leaves may be drawn a stage off, as before.
@@ -35,9 +38,13 @@ the settings or in how the trees look.
   yet.** Land the game made after the last save, and could not write
   when the sweep began because its own work on that land was not done,
   was in no region file and was never looked at. Once a world's region
-  files are done, the sweep now looks at every chunk the game holds once
-  more, and says so ("the region files are done, last the chunks the
-  game holds").
+  files are done, the sweep now looks at the chunks they did not name,
+  and says so ("the region files are done, last the chunks they did not
+  name"): every finished chunk the game holds, every finished chunk it
+  is unloading at that moment, and every chunk it unloaded while the
+  sweep went through the region files. A chunk the region files named is
+  not looked at twice, and the last pass keeps to the chunks per tick
+  the command was given.
 - A region file shorter than its table of contents, which the game can
   leave behind, is passed over quietly. It put a warning with the whole
   error into the log.
@@ -79,17 +86,24 @@ the settings or in how the trees look.
   minute is left as it is and counted in the last message.
 - A comment said that a player without Dynamic Leaves could join a world
   that has it. They cannot: the bare blocks are blocks of the mod.
-- 9 new game tests (82 in all): the leaf model's memories against stages
-  worked out afresh, in any order; the walker's order of chunks against
-  a plain sort; noticed leaf blocks within the limits; the new picture
-  sort against the old one; how the sweep knows a chunk with bare blocks
-  by its data; a whole sweep over a chunk nobody holds, from disk and
-  back, without making new land; every new distance of an oak leaf block
-  passed on to the players, and none for an unchanged distance, during
-  world generation or for a bare block; the last pass of the restore
-  sweeping land that is made while the sweep goes through the region
-  files; and stopping a sweep letting go of a chunk it is loading.
-  Region files cut short or empty name no chunk.
+- 12 new game tests (85 in all): the leaf model's memories against
+  stages worked out afresh, in any order; the walker's order of chunks
+  against a plain sort; noticed leaf blocks within the limits; the new
+  picture sort against the old one; how the sweep knows a chunk with
+  bare blocks by its data; a whole sweep over a chunk nobody holds, from
+  disk and back, without making new land; every new distance of an oak
+  leaf block passed on to the players, and none for an unchanged
+  distance, during world generation or for a bare block; a new distance
+  that asks for the bare block swapped in by the walker in the next
+  tick; the last pass of the restore sweeping land that is made while
+  the sweep goes through the region files, both land the game still
+  holds and land it unloaded meanwhile; the sweep waiting for land the
+  game is unloading when the last pass begins, and sweeping it once it
+  is written; the sweep giving up on land that does not come within a
+  minute (counted in ticks), saying so, and going on; and stopping a
+  sweep letting go of a chunk it is loading. Region files cut short or
+  empty name no chunk, and the test counts the log lines to show it
+  happens quietly.
 - The self test now holds that the player's game has every leaf's
   distance as the server has it (it allowed one in fifty to differ).
 

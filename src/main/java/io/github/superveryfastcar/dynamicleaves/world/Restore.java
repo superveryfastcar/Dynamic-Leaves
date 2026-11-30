@@ -1,9 +1,11 @@
 package io.github.superveryfastcar.dynamicleaves.world;
 
+import com.google.common.collect.Iterables;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,9 +15,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -25,13 +29,17 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.status.ChunkType;
@@ -80,16 +88,21 @@ import net.minecraft.world.level.storage.LevelResource;
  *       through while a tick has time to spare. The sweep waits until the
  *       game is done with it, so that it never reads an older copy (since
  *       0.8.1).</li>
- *   <li>Last, once all region files of a world are done, every chunk the
- *       game holds is looked at once more, the same way: swept from
- *       memory, or read from disk if the game has let go of it meanwhile.
- *       A chunk the game made after the last save, and could not write at
- *       the start because the game's own work on it was not finished, is
- *       in no region file yet (since 0.8.1). Sweeping a chunk the game
- *       holds in full costs little, since a section without bare blocks is
- *       passed over by its list of block states; a finished chunk the game
- *       holds only in part is loaded in full for a moment, as in the pass
- *       over the region files.</li>
+ *   <li>Last, once all region files of a world are done, the chunks the
+ *       region files did not name are looked at, the same way (since
+ *       0.8.1): every finished chunk the game holds, every finished chunk
+ *       it is unloading at that moment, and every chunk it unloaded while
+ *       the sweep ran. A chunk the game made after the last save, and
+ *       could not write at the start because the game's own work on it was
+ *       not finished, is in no region file yet; if the game unloads it
+ *       before the last pass, it writes it then, and the sweep reads it
+ *       from disk. A chunk the region files named was looked at already
+ *       and is not looked at again: no bare block appears while a sweep
+ *       runs. Sweeping a chunk the game holds in full costs little,
+ *       since a section without bare blocks is passed over by its list of
+ *       block states; a finished chunk the game holds only in part is
+ *       loaded in full for a moment, as in the pass over the region
+ *       files.</li>
  * </ol>
  * A few chunks set out per tick, so that the server keeps running; the
  * number can be given with the command. Nothing in a tick waits for the
@@ -172,10 +185,11 @@ public final class Restore {
 
     /**
      * What the sweep says when it comes to the last pass over a world, the
-     * chunks the game holds (see the class notes), after the world's name
-     * and before their number. Public for the tests, which wait for it.
+     * chunks the region files did not name (see the class notes), after the
+     * world's name and before their number. Public for the tests, which
+     * wait for it.
      */
-    public static final String LAST_PASS = "the region files are done, last the chunks the game holds";
+    public static final String LAST_PASS = "the region files are done, last the chunks they did not name";
 
     /** The sweep that is running, or null. */
     @Nullable
@@ -222,9 +236,21 @@ public final class Restore {
     private final LongArrayList chunks = new LongArrayList();
     private int chunkAt;
 
-    /** The chunks the game holds, for the last pass over a world, and how far that pass is. */
+    /** The chunks the region files did not name, for the last pass over a world, and how far that pass is. */
     private final LongArrayList loaded = new LongArrayList();
     private int loadedAt;
+
+    /**
+     * The chunks of the world being swept that set out from its region
+     * files, so that the last pass does not look at them again.
+     */
+    private final LongOpenHashSet fromFiles = new LongOpenHashSet();
+
+    /**
+     * The chunks the game unloaded while the sweep runs, per world, for
+     * the last pass over that world (see {@link #chunkUnloaded}).
+     */
+    private final Map<ResourceKey<Level>, LongOpenHashSet> unloaded = new HashMap<>();
 
     /** The chunks of the world being swept that have set out and are not done yet, in the order they set out. */
     private final List<Visit> onTheirWay = new ArrayList<>();
@@ -338,6 +364,25 @@ public final class Restore {
     }
 
     /**
+     * Notes a chunk the game unloads while a sweep runs, for the last pass
+     * over its world (see the class notes). The game writes it as it
+     * unloads; if it was new land that was in no region file when its
+     * region was read, the pass over the region files missed it, and the
+     * chunks the game holds no longer include it either. Called on the
+     * server's thread, when the game unloads a finished chunk; a chunk of a
+     * game client's world is passed over.
+     *
+     * @param level the world, as the unload event names it
+     * @param chunk the chunk
+     */
+    public static void chunkUnloaded(LevelAccessor level, ChunkAccess chunk) {
+        Restore restore = running;
+        if (restore != null && level instanceof ServerLevel world && world.getServer() == restore.server) {
+            restore.unloaded.computeIfAbsent(world.dimension(), key -> new LongOpenHashSet()).add(chunk.getPos().toLong());
+        }
+    }
+
+    /**
      * Called at the end of every tick of the server.
      *
      * @param server the server
@@ -382,6 +427,7 @@ public final class Restore {
         }
         if (phase == Phase.LOADED && onTheirWay.isEmpty() && loadedAt >= loaded.size()) {
             // This world is done: on to the next, whose chunks were written at the start as well.
+            unloaded.remove(level.dimension());
             levels.poll();
             ServerLevel next = levels.peek();
             if (next == null) {
@@ -402,14 +448,11 @@ public final class Restore {
 
     /**
      * One tick's work on a world: first the chunks that are on their way
-     * are taken on as far as they can go, then new ones set out, as long
-     * as the tick's time lasts. New chunks come from the region files, or
-     * in the last pass ({@link Phase#LOADED}) from the chunks the game
-     * held when the region files were done.
-     *
-     * <p>In the last pass the chunks are not counted as looked at again,
-     * and as many set out per tick as the time allows: nearly all of them
-     * are swept from memory at once, which costs no reading.</p>
+     * are taken on as far as they can go, then new ones set out, as many
+     * as the command allows per tick and as long as the tick's time lasts.
+     * New chunks come from the region files, or in the last pass
+     * ({@link Phase#LOADED}) from the list of chunks the region files did
+     * not name ({@link #listLoaded}). Every chunk is looked at once.
      */
     private void sweep(ServerLevel level, long deadline) {
         boolean lastPass = phase == Phase.LOADED;
@@ -417,14 +460,11 @@ public final class Restore {
         while (waiting.hasNext() && System.nanoTime() < deadline) {
             if (waiting.next().advance(level)) {
                 waiting.remove();
-                if (!lastPass) {
-                    chunksVisited++;
-                }
+                chunksVisited++;
             }
         }
         int setOut = 0;
-        while ((lastPass || setOut < chunksPerTick) && onTheirWay.size() < mostOnTheirWay
-                && System.nanoTime() < deadline) {
+        while (setOut < chunksPerTick && onTheirWay.size() < mostOnTheirWay && System.nanoTime() < deadline) {
             long next;
             if (lastPass) {
                 if (loadedAt >= loaded.size()) {
@@ -436,13 +476,12 @@ public final class Restore {
                     break;
                 }
                 next = chunks.getLong(chunkAt++);
+                fromFiles.add(next);
             }
             Visit visit = new Visit(next);
             setOut++;
             if (visit.advance(level)) {
-                if (!lastPass) {
-                    chunksVisited++;
-                }
+                chunksVisited++;
             } else {
                 onTheirWay.add(visit);
             }
@@ -450,18 +489,43 @@ public final class Restore {
     }
 
     /**
-     * Notes every chunk the game holds in a world right now, for the last
-     * pass over it (see the class notes). Each goes through the sweep like
-     * a chunk from a region file: one the game still holds is swept from
-     * memory, one it has let go of meanwhile is read from disk once the
-     * game has written it.
+     * Lists the chunks of a world the region files did not name, for the
+     * last pass over it (see the class notes): every finished chunk the
+     * game holds right now or is unloading, and every chunk the game
+     * unloaded while the sweep ran, but none that set out from a region
+     * file. A chunk the game is unloading is in neither of the other two
+     * lists: it left the chunks the game holds, and the game tells of its
+     * unloading only once it hands it to be written. On a server that is
+     * behind, the game unloads chunks only now and then, so many can wait
+     * there. A chunk the game holds unfinished is left out: it has nothing
+     * newer than the disk, and no bare block can stand in it. (Taking
+     * every chunk the game holds would read about two thirds of them from
+     * disk a second time: most hold no chunk yet, only a place for one.)
+     * Each goes through the sweep like a chunk from a region file: one the
+     * game still holds is swept from memory, one it has let go of is read
+     * from disk once the game has written it.
      */
     private void listLoaded(ServerLevel level) {
         loaded.clear();
         loadedAt = 0;
-        for (ChunkHolder holder : level.getChunkSource().chunkMap.getChunks()) {
-            loaded.add(holder.getPos().toLong());
+        LongOpenHashSet listed = new LongOpenHashSet();
+        ChunkMap map = level.getChunkSource().chunkMap;
+        for (ChunkHolder holder : Iterables.concat(map.getChunks(), map.pendingUnloads.values())) {
+            ChunkStatus status = holder.getPersistedStatus();
+            long pos = holder.getPos().toLong();
+            if (status != null && status.isOrAfter(ChunkStatus.FULL) && !fromFiles.contains(pos) && listed.add(pos)) {
+                loaded.add(pos);
+            }
         }
+        LongOpenHashSet gone = unloaded.remove(level.dimension());
+        if (gone != null) {
+            for (long pos : gone) {
+                if (!fromFiles.contains(pos) && listed.add(pos)) {
+                    loaded.add(pos);
+                }
+            }
+        }
+        fromFiles.clear();
         listener.say("Restoring leaves in " + name(level) + ": " + LAST_PASS + " (" + loaded.size() + ").");
     }
 

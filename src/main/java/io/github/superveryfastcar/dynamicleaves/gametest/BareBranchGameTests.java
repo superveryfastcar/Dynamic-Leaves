@@ -1584,4 +1584,121 @@ public final class BareBranchGameTests {
         }
         helper.succeed();
     }
+
+    /**
+     * A new distance from Dynamic Trees reaches the walker too, not only the
+     * players (since 0.8.1): if a leaf block's new distance asks for its
+     * bare block, the walker swaps it in the next tick, and the server
+     * agrees at once with what the players' games draw. Before, the server
+     * kept the leaf block until the next step of the leaf calendar.
+     *
+     * <p>Here, at a step of autumn: a leaf block of an oak that holds a
+     * distance at which it is still a leaf block. Dynamic Trees works out its
+     * right distance, at which the spot is bare at this step, and writes it.
+     * One tick later it is a bare block. The spot is picked with no bare
+     * block next to it: a bare block next to it would notice the leaf block
+     * on its own ({@code BareLeavesBlock.updateShape}), with or without this
+     * fix.</p>
+     *
+     * <p>In a batch of its own: it fixes the walker's date, and waits for the
+     * walker to get through the round the new date starts.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_distance", timeoutTicks = 900)
+    public static void theWalkerHearsOfNewLeafDistances(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafWalker walker = LeafWalker.of(level);
+        LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        BlockPos spot;
+        BlockState right;
+        BlockState off;
+        try {
+            Map<BlockPos, BlockState> summer = settle(tree);
+            check(bareCount(summer.values()) == 0, "in summer the oak holds no bare block");
+            long[] found = stepWithALoneTurningSpot(level, summer);
+            check(found != null, "in autumn a leaf spot of the oak turns at one of two distances next to each other "
+                    + "while no spot next to it is bare");
+            spot = BlockPos.of(found[1]);
+            right = summer.get(spot);
+            off = right.setValue(LeavesBlock.DISTANCE, (int) found[2]);
+            LeafWalker.fixClock(LeafClock.of(RULES, YEAR, found[0]));
+            walk(level, summer.keySet());
+        } catch (RuntimeException | Error failed) {
+            tidy(tree);
+            throw failed;
+        }
+        // The new date starts a round over every chunk in reach. Its end is
+        // waited for, so that afterwards nothing but the new distance can
+        // bring the walker to the spot.
+        whenIdle(helper, tree, walker, 600, () -> {
+            DynamicLeavesBlock oakLeaves = (DynamicLeavesBlock) right.getBlock();
+            BareLeavesBlock bare = Twins.bareOf(oakLeaves);
+            check(level.getBlockState(spot).getBlock() == bare, "at this step the spot is bare at its own distance");
+            for (Direction side : DIRECTIONS) {
+                check(!(level.getBlockState(spot.relative(side)).getBlock() instanceof BareLeavesBlock),
+                        "no spot next to it is bare (" + side + ")");
+            }
+            // The old distance is put in without telling anyone, as a leaf block, the block
+            // it asks for at this step; then Dynamic Trees works out the right one.
+            level.setBlock(spot, off, Block.UPDATE_KNOWN_SHAPE);
+            check(LeafWalker.fit(level, spot, off) == off, "at the old distance the leaf block is the right block at this step");
+            int worked = oakLeaves.updateHydro(level, spot, off, false);
+            check(worked == right.getValue(LeavesBlock.DISTANCE), "Dynamic Trees works out the distance again: " + worked);
+            BlockState written = level.getBlockState(spot);
+            check(written.getBlock() == oakLeaves && written.getValue(LeavesBlock.DISTANCE) == worked,
+                    "and writes it into the leaf block: " + written);
+            check(LeafWalker.fit(level, spot, written) != written, "at the new distance the spot asks for its bare block");
+            later(helper, 3, tree, () -> {
+                BlockState now = level.getBlockState(spot);
+                check(now.getBlock() == bare && now.getValue(LeavesBlock.DISTANCE) == worked,
+                        "a few ticks later the walker has swapped in the bare block: " + now);
+                tidy(tree);
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * Looks through autumn for a step at which a leaf spot of a crown at
+     * rest is bare at its own distance and holds its leaf at a distance
+     * one more or one less, while every leaf spot next to it holds its
+     * leaf: for {@link #theWalkerHearsOfNewLeafDistances}. Asks the walker
+     * itself ({@link LeafWalker#fit}), with the date fixed at each step in
+     * turn, so the answer is the one the walker gives.
+     *
+     * @return the step, the spot ({@link BlockPos#asLong}) and the other
+     *         distance; or null if there is none
+     */
+    @Nullable
+    private static long[] stepWithALoneTurningSpot(ServerLevel level, Map<BlockPos, BlockState> crown) {
+        long from = LeafCalendarGameTests.stepOn(RULES, YEAR, Season.AUTUMN, 0);
+        long to = LeafCalendarGameTests.stepOn(RULES, YEAR, Season.WINTER, 1);
+        for (long step = from; step <= to; step++) {
+            LeafWalker.fixClock(LeafClock.of(RULES, YEAR, step));
+            spots:
+            for (Map.Entry<BlockPos, BlockState> entry : crown.entrySet()) {
+                BlockPos spot = entry.getKey();
+                BlockState state = entry.getValue();
+                if (LeafWalker.fit(level, spot, state) == state) {
+                    continue;
+                }
+                for (Direction side : DIRECTIONS) {
+                    BlockState next = crown.get(spot.relative(side));
+                    if (next != null && LeafWalker.fit(level, spot.relative(side), next) != next) {
+                        continue spots;
+                    }
+                }
+                int distance = state.getValue(LeavesBlock.DISTANCE);
+                for (int other : new int[] {distance + 1, distance - 1}) {
+                    if (other >= 1 && other <= 7) {
+                        BlockState moved = state.setValue(LeavesBlock.DISTANCE, other);
+                        if (LeafWalker.fit(level, spot, moved) == moved) {
+                            return new long[] {step, spot.asLong(), other};
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
 }
