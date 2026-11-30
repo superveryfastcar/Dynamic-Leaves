@@ -49,13 +49,37 @@ public final class SpotRule {
      */
     public static boolean bare(@Nullable LeafClock clock, boolean enabled, Block block, @Nullable LeafMoment moment,
                                int x, int y, int z, int depth) {
+        LeafSchedule schedule = schedule(clock, enabled, block, moment);
+        return schedule != null && (moment.bare() || clock.stage(moment, schedule, x, y, z, depth).bareBlock());
+    }
+
+    /**
+     * Whether a leaf spot holds the bare block, with the delay of its
+     * column worked out already ({@link LeafClock#shift}): the same answer
+     * as {@link #bare(LeafClock, boolean, Block, LeafMoment, int, int, int, int)},
+     * for the walker, which asks about every leaf of a column in turn.
+     *
+     * @param shift {@link LeafClock#shift} of the spot's column; only read
+     *              while the place is in one of its two windows
+     *              ({@link LeafMoment#changing}), so 0 will do outside them
+     */
+    public static boolean bare(@Nullable LeafClock clock, boolean enabled, Block block, @Nullable LeafMoment moment,
+                               long shift, int x, int y, int z, int depth) {
+        LeafSchedule schedule = schedule(clock, enabled, block, moment);
+        return schedule != null && (moment.bare() || clock.stage(moment, schedule, shift, x, y, z, depth).bareBlock());
+    }
+
+    /**
+     * The schedule of a spot's kind, or null if the spot holds its leaf
+     * block whatever its stage: bare branches are off, there is no
+     * calendar, its place has no winter or is in full leaf, or its kind
+     * does not shed.
+     */
+    @Nullable
+    private static LeafSchedule schedule(@Nullable LeafClock clock, boolean enabled, Block block, @Nullable LeafMoment moment) {
         if (!enabled || clock == null || moment == null || moment.full()) {
-            return false;
+            return null;
         }
-        LeafSchedule schedule = clock.schedule(block);
-        if (schedule == null) {
-            return false;
-        }
-        return moment.bare() || clock.stage(moment, schedule, x, y, z, depth).bareBlock();
+        return clock.schedule(block);
     }
 }

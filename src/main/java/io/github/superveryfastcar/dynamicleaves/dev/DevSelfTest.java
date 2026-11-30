@@ -934,8 +934,9 @@ public final class DevSelfTest {
                 name, oakLeaves, bareBlocks, lightAtLeaf, darkestBare, shaded, ground, walked[0], walked[1], walked[2], walked[3], walked[4], walked[5] / 1.0e6));
         // The player's game against the server. Dynamic Trees does not send a leaf block's new supply
         // number to the players when only the number changed (its own leaves look the same with any
-        // number). Such a spot may be a step ahead or behind in the player's game until its block is
-        // swapped, which sends the whole block. Those spots are counted, and left out of the next check.
+        // number); since 0.8.1 Dynamic Leaves' patch passes it on for every kind that goes bare. Before,
+        // such a spot could be a step ahead or behind in the player's game until its block was swapped.
+        // Spots that still differ are counted, and left out of the check of the stages.
         // The falling leaves, and what the walker did for this one look.
         long leaves = FallingLeaves.made() - leavesBefore;
         int aliveNow = FallingLeaves.alive();
@@ -985,7 +986,7 @@ public final class DevSelfTest {
             wrong += onServer[i] == 0 && wrongBlock.get(i) ? 1 : 0;
         }
         expect(name + ": the player's game holds the same block as the server at every spot (" + otherBlock + " differ)", otherBlock == 0);
-        expect(name + ": few spots have a supply number the player's game was not told (" + otherNumber + " of " + oakLeaves + ")", otherNumber * 50 <= oakLeaves);
+        expect(name + ": the player's game was told every spot's supply number (" + otherNumber + " of " + oakLeaves + " differ)", otherNumber == 0);
         expect(name + ": every spot of the big oak holds the block its stage asks for (" + wrong + " do not)", wrong == 0);
         switch (time) {
             case FULL -> expect(name + ": in full leaf most of the ground under the crowns is in shade (" + shaded + " of " + ground + " columns)",

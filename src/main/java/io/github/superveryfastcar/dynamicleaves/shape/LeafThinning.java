@@ -65,7 +65,7 @@ public final class LeafThinning {
     public static float[] fallOrder(int[] pixels, int size, long seed) {
         int count = size * size;
         float[] noise = new float[count];
-        Integer[] leaves = new Integer[count];
+        int[] leaves = new int[count];
         int leafCount = 0;
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
@@ -85,17 +85,58 @@ public final class LeafThinning {
         // spread: the first tenth of them falls in the first tenth of the
         // fall, whatever the noise looked like. Ties are broken by position,
         // so the result never depends on the sort.
-        Integer[] sorted = Arrays.copyOf(leaves, leafCount);
-        Arrays.sort(sorted, (a, b) -> {
-            int byNoise = Float.compare(noise[a], noise[b]);
-            return byNoise != 0 ? byNoise : Integer.compare(a, b);
-        });
+        int[] sorted = inOrder(noise, leaves, leafCount);
         float[] order = new float[count];
         Arrays.fill(order, Float.NaN);
         for (int rank = 0; rank < leafCount; rank++) {
             order[sorted[rank]] = rank / (float) leafCount;
         }
         return order;
+    }
+
+    /**
+     * Puts places in the order of the numbers found there: the smallest
+     * number first, equal numbers in the order of their places. That is
+     * the order a sort by "number, then place" gives, and the result is
+     * the same to the last place; but each place and its number are
+     * packed into one whole number, and plain whole numbers are sorted,
+     * with no boxed numbers and no comparison code. With the textures of
+     * large resource packs (512 by 512 pixels and more) that saves seconds
+     * at every loading of resources.
+     *
+     * <p>Public for the tests, which hold it against the sort it
+     * replaced.</p>
+     *
+     * @param values the numbers; those at the listed places must be numbers (not NaN)
+     * @param places the places to put in order, each from 0 to below the length of {@code values}
+     * @param count  how many of the places, from the first, to put in order
+     * @return a new array of {@code count} places, in order
+     */
+    public static int[] inOrder(float[] values, int[] places, int count) {
+        long[] keys = new long[count];
+        for (int i = 0; i < count; i++) {
+            int place = places[i];
+            // The number in the upper half, the place in the lower: places are never negative.
+            keys[i] = (long) sortable(values[place]) << 32 | place;
+        }
+        Arrays.sort(keys);
+        int[] sorted = new int[count];
+        for (int i = 0; i < count; i++) {
+            sorted[i] = (int) keys[i];
+        }
+        return sorted;
+    }
+
+    /**
+     * The bits of a number turned so that, compared as whole numbers,
+     * they come in the order {@link Float#compare} puts the numbers in
+     * (minus zero before zero). For a number of zero or more the bits
+     * already are in order; for a negative one all bits but the sign are
+     * turned over, so that the larger the amount, the smaller the result.
+     */
+    private static int sortable(float value) {
+        int bits = Float.floatToIntBits(value);
+        return bits ^ (bits >> 31 & 0x7FFF_FFFF);
     }
 
     /**

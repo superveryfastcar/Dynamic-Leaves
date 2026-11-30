@@ -21,6 +21,7 @@ import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.TagsUpdatedEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
@@ -148,6 +149,9 @@ public final class DynamicLeaves {
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> DynamicLeavesCommand.register(event.getDispatcher()));
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> Restore.tick(event.getServer()));
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> Restore.serverStopped());
+        // A chunk the game unloads while the sweep runs is looked at in its
+        // last pass, in case it was new land no region file named yet.
+        NeoForge.EVENT_BUS.addListener((ChunkEvent.Unload event) -> Restore.chunkUnloaded(event.getLevel(), event.getChunk()));
 
         // The client side is set up in client.DynamicLeavesClient.
     }

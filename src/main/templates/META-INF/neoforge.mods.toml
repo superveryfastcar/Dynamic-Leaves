@@ -15,6 +15,16 @@ displayURL="https://github.com/superveryfastcar/Dynamic Leaves"
 authors="${mod_authors}"
 description='''${mod_description}'''
 
+# Two parts of the game made readable for the restore sweep (see world/Restore
+# and the file itself).
+[[accessTransformers]]
+file="META-INF/accesstransformer.cfg"
+
+# One small patch into Dynamic Trees: players' games hear about every change of
+# a shedding leaf's distance from its branch (see the mixin package).
+[[mixins]]
+config="${mod_id}.mixins.json"
+
 [[dependencies.${mod_id}]]
     modId="neoforge"
     type="required"

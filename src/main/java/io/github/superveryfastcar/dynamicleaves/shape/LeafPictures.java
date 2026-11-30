@@ -60,7 +60,35 @@ public final class LeafPictures {
         if (which == LeafPicture.FULL) {
             return pixels.clone();
         }
-        float[] order = edgeOrder(fallOrder(pixels, size, seed), size, shares.edge(), shares.heart());
+        return made(which, pixels, leafOrder(pixels, size, seed, shares), shares);
+    }
+
+    /**
+     * The order in which the leaves of a texture's leaf pictures fall: the
+     * same for every one of them, so it is worked out once per texture
+     * and handed to {@link #leaf(LeafPicture, int[], float[], PictureShares)}.
+     *
+     * @param pixels the leaf texture, {@code size} by {@code size}
+     * @param size   the texture's width and height
+     * @param seed   makes different textures thin differently
+     * @param shares the numbers the pictures are made by
+     */
+    public static float[] leafOrder(int[] pixels, int size, long seed, PictureShares shares) {
+        return edgeOrder(fallOrder(pixels, size, seed), size, shares.edge(), shares.heart());
+    }
+
+    /**
+     * One of the leaf pictures of the year, from the texture and its
+     * order ({@link #leafOrder}): the same pixels as
+     * {@link #leaf(LeafPicture, int[], int, long, PictureShares)} gives.
+     *
+     * @param which  the picture
+     * @param pixels the leaf texture; not changed
+     * @param order  {@link #leafOrder} of the texture
+     * @param shares the numbers the pictures are made by
+     * @return the new pixels
+     */
+    public static int[] leaf(LeafPicture which, int[] pixels, float[] order, PictureShares shares) {
         return made(which, pixels, order, shares);
     }
 
@@ -105,8 +133,36 @@ public final class LeafPictures {
         if (which == LeafPicture.FULL) {
             return card;
         }
+        return made(which, card, cardOrder(card, fallOrder(pixels, size, seed), size, shares), shares);
+    }
+
+    /**
+     * One of the card pictures, from the full card and its order
+     * ({@link #cardOrder}): the same pixels as
+     * {@link #card(LeafPicture, int[], int, long, PictureShares)} gives.
+     *
+     * @param which  the picture
+     * @param card   the full card ({@link CardPicture#make}); not changed
+     * @param order  {@link #cardOrder} of the card
+     * @param shares the numbers the pictures are made by
+     * @return the new pixels, {@code 2 * size} by {@code 2 * size}
+     */
+    public static int[] card(LeafPicture which, int[] card, float[] order, PictureShares shares) {
+        return made(which, card, order, shares);
+    }
+
+    /**
+     * The order in which the leaves of a texture's card pictures fall:
+     * the same for every one of them, so it is worked out once per
+     * texture and handed to {@link #card(LeafPicture, int[], float[], PictureShares)}.
+     *
+     * @param card   the full card of the texture ({@link CardPicture#make})
+     * @param turns  the texture's own fall order ({@link #fallOrder})
+     * @param size   the texture's width and height
+     * @param shares the numbers the pictures are made by
+     */
+    public static float[] cardOrder(int[] card, float[] turns, int size, PictureShares shares) {
         // The card shows the texture shifted by half its width (see CardPicture): each card pixel takes the turn of its texture pixel.
-        float[] turns = fallOrder(pixels, size, seed);
         int cardSize = 2 * size;
         float[] order = new float[card.length];
         int leaves = 0;
@@ -119,7 +175,7 @@ public final class LeafPictures {
             }
         }
         // The turns of the texture are evenly spread over the texture, not over the part of it on the card: spread them again.
-        return made(which, card, edgeOrder(ranked(order, leaves), cardSize, shares.edge(), shares.heart()), shares);
+        return edgeOrder(ranked(order, leaves), cardSize, shares.edge(), shares.heart());
     }
 
     /**
@@ -186,17 +242,14 @@ public final class LeafPictures {
      * @param count  how many of them are numbers
      */
     private static float[] ranked(float[] values, int count) {
-        Integer[] places = new Integer[count];
+        int[] numbers = new int[count];
         int found = 0;
         for (int at = 0; at < values.length; at++) {
             if (!Float.isNaN(values[at])) {
-                places[found++] = at;
+                numbers[found++] = at;
             }
         }
-        Arrays.sort(places, (a, b) -> {
-            int byValue = Float.compare(values[a], values[b]);
-            return byValue != 0 ? byValue : Integer.compare(a, b);
-        });
+        int[] places = LeafThinning.inOrder(values, numbers, count);
         float[] ranks = new float[values.length];
         Arrays.fill(ranks, Float.NaN);
         for (int rank = 0; rank < count; rank++) {
