@@ -63,6 +63,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -1297,8 +1298,13 @@ public final class TreeYearGameTests {
      *
      * <p>In a batch of its own: the sweep goes over the whole test world,
      * and would turn the bare blocks of other tests back into leaves.</p>
+     *
+     * <p>The time limit is far above what the test needs, a few thousand
+     * ticks: the game test server ticks as fast as it can, and the waits
+     * here also give the game's other threads at least
+     * {@link #PATIENCE_NANOS} of real time.</p>
      */
-    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore", timeoutTicks = 6000)
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore", timeoutTicks = 150_000)
     public static void theSweepRestoresAChunkFromDisk(GameTestHelper helper) {
         check(!Restore.isRunning(), "no restore is running to begin with");
         ServerLevel level = helper.getLevel();
@@ -1307,7 +1313,7 @@ public final class TreeYearGameTests {
         ChunkPos far = new ChunkPos(here.x + 64, here.z + 64);
         Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
         BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
-        // Load the chunk, hold it, put the bare blocks in quietly (no neighbor reacts), and let it go.
+        // Load the chunk, hold it and put the bare blocks in quietly (no neighbor reacts).
         source.addRegionTicket(TEST_TICKET, far, 0, far);
         try {
             LevelChunk chunk = level.getChunk(far.x, far.z);
@@ -1316,18 +1322,32 @@ public final class TreeYearGameTests {
                 level.setBlock(spot, bare, 2 | 16);
                 check(chunk.getBlockState(spot) == bare, "a bare block is put into the far chunk at " + spot);
             }
-        } finally {
+        } catch (RuntimeException | Error failed) {
             source.removeRegionTicket(TEST_TICKET, far, 0, far);
+            throw failed;
         }
+        // Let it go only once the game has finished its own work on it.
+        // The game's task that made the chunk lets go of it and the chunks
+        // around it a little after the chunk is ready, on the threads that
+        // make land, and the game writes no chunk such a task still holds.
+        // For a chunk nobody holds, that turn comes after all other land
+        // being made, and on a busy machine the test once gave up waiting
+        // for the chunk to be written. Should this wait give up, the chunk
+        // stays held until the server stops, which no other test notices.
+        ChunkHolder holder = source.chunkMap.getVisibleChunkIfPresent(far.toLong());
         Set<String> names = Restore.bareNames();
-        readUntil(helper, level, far, 1200, "the far chunk to be let go and written with its bare blocks",
-                data -> Restore.holdsBareBlocks(data, names), written -> {
-                    check(ChunkSerializer.getChunkTypeFromTag(written) == ChunkType.LEVELCHUNK, "the far chunk was written as a finished chunk");
-                    List<String> said = new ArrayList<>();
-                    long started = System.nanoTime();
-                    check(Restore.start(level.getServer(), said::add, Restore.MAX_CHUNKS_PER_TICK), "the sweep starts");
-                    awaitThen(helper, 4000, "the sweep to end", () -> !Restore.isRunning(),
-                            () -> afterTheSweep(helper, level, far, names, said, System.nanoTime() - started));
+        awaitThen(helper, 1200, "the game to finish its work on the far chunk",
+                () -> holder == null || holder.isReadyForSaving(), () -> {
+                    source.removeRegionTicket(TEST_TICKET, far, 0, far);
+                    readUntil(helper, level, far, 1200, "the far chunk to be let go and written with its bare blocks",
+                            data -> Restore.holdsBareBlocks(data, names), written -> {
+                                check(ChunkSerializer.getChunkTypeFromTag(written) == ChunkType.LEVELCHUNK, "the far chunk was written as a finished chunk");
+                                List<String> said = new ArrayList<>();
+                                long started = System.nanoTime();
+                                check(Restore.start(level.getServer(), said::add, Restore.MAX_CHUNKS_PER_TICK), "the sweep starts");
+                                awaitThen(helper, 4000, "the sweep to end", () -> !Restore.isRunning(),
+                                        () -> afterTheSweep(helper, level, far, names, said, System.nanoTime() - started));
+                            });
                 });
     }
 
@@ -1383,37 +1403,67 @@ public final class TreeYearGameTests {
      * again and again, until the game no longer holds the chunk and the
      * data is as wanted; then runs a later part of the test with it.
      * (Between the game letting go of a chunk and handing it to be written
-     * a tick or two may pass, so one reading would not do.)
+     * a tick or two may pass, so one reading would not do.) Gives up after
+     * {@code ticksLeft} readings, but not before {@link #PATIENCE_NANOS}
+     * have passed, and then says what it found last.
      */
     private static void readUntil(GameTestHelper helper, ServerLevel level, ChunkPos pos, int ticksLeft, String what,
                                   Predicate<CompoundTag> wanted, Consumer<CompoundTag> part) {
+        readUntil(helper, level, pos, ticksLeft, System.nanoTime() + PATIENCE_NANOS, what, wanted, part);
+    }
+
+    /** {@link #readUntil} with the moment of real time ({@link System#nanoTime}) until which it is patient. */
+    private static void readUntil(GameTestHelper helper, ServerLevel level, ChunkPos pos, int ticksLeft, long patientUntil,
+                                  String what, Predicate<CompoundTag> wanted, Consumer<CompoundTag> part) {
         CompletableFuture<Optional<CompoundTag>> reading = level.getChunkSource().chunkMap.read(pos);
-        awaitThen(helper, ticksLeft, what, reading::isDone, () -> {
+        awaitThen(helper, ticksLeft, patientUntil, what, reading::isDone, () -> {
             CompoundTag data = reading.join().orElse(null);
-            boolean letGo = level.getChunkSource().chunkMap.getVisibleChunkIfPresent(pos.toLong()) == null;
-            if (letGo && data != null && wanted.test(data)) {
+            ChunkHolder holder = level.getChunkSource().chunkMap.getVisibleChunkIfPresent(pos.toLong());
+            if (holder == null && data != null && wanted.test(data)) {
                 part.accept(data);
                 return;
             }
-            check(ticksLeft > 0, "waited too long for " + what);
-            readUntil(helper, level, pos, ticksLeft - 1, what, wanted, part);
+            if (ticksLeft <= 0 && System.nanoTime() >= patientUntil) {
+                throw failure("waited too long for " + what + ": " + (holder != null
+                        ? "the game still holds the chunk (ticket level " + holder.getTicketLevel() + ", ready to be written: "
+                                + holder.isReadyForSaving() + ", held by " + holder.getGenerationRefCount() + " tasks that make land)"
+                        : data == null ? "nothing is written for it" : "what is written for it is not as wanted"));
+            }
+            readUntil(helper, level, pos, ticksLeft - 1, patientUntil, what, wanted, part);
         });
     }
+
+    /**
+     * The least real time a wait in {@link #theSweepRestoresAChunkFromDisk}
+     * gives the game before it gives up, however many ticks have passed:
+     * 20 seconds. The game test server ticks as fast as it can, a thousand
+     * times a second or more, while the game makes, reads and writes chunks
+     * on its other threads at their own pace, which on a busy machine can
+     * take seconds.
+     */
+    private static final long PATIENCE_NANOS = 20_000_000_000L;
 
     /**
      * Runs a later part of a test once a condition holds, looking once a
      * tick. If the condition does not come to hold in time, or the part
      * fails, a running sweep is stopped, so that no later test finds one,
-     * and the test fails.
+     * and the test fails. In time means within {@code ticksLeft} ticks,
+     * or within {@link #PATIENCE_NANOS} if that is longer.
      */
     private static void awaitThen(GameTestHelper helper, int ticksLeft, String what, BooleanSupplier condition, Runnable part) {
+        awaitThen(helper, ticksLeft, System.nanoTime() + PATIENCE_NANOS, what, condition, part);
+    }
+
+    /** {@link #awaitThen} with the moment of real time ({@link System#nanoTime}) until which it is patient. */
+    private static void awaitThen(GameTestHelper helper, int ticksLeft, long patientUntil, String what, BooleanSupplier condition,
+                                  Runnable part) {
         helper.runAfterDelay(1, () -> {
             try {
                 if (condition.getAsBoolean()) {
                     part.run();
                 } else {
-                    check(ticksLeft > 0, "waited too long for " + what);
-                    awaitThen(helper, ticksLeft - 1, what, condition, part);
+                    check(ticksLeft > 0 || System.nanoTime() < patientUntil, "waited too long for " + what);
+                    awaitThen(helper, ticksLeft - 1, patientUntil, what, condition, part);
                 }
             } catch (RuntimeException | Error failed) {
                 Restore.stop();
