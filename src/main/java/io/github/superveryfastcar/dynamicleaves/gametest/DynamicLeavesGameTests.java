@@ -934,9 +934,22 @@ public final class DynamicLeavesGameTests {
          *                  grow
          */
         static Tree plant(GameTestHelper helper, String species, String code, int fertility) {
+            return plant(helper, species, code, fertility, 0);
+        }
+
+        /**
+         * Plants a tree in the middle of the test's area, standing on a
+         * block of dirt some way up in the air, and finds its leaf blocks.
+         *
+         * @param fertility how much the soil under the tree still has to
+         *                  give, 0 to 15
+         * @param raise     how many blocks above the floor of the test's
+         *                  area the tree's soil is (0: on the floor)
+         */
+        static Tree plant(GameTestHelper helper, String species, String code, int fertility, int raise) {
             ServerLevel level = helper.getLevel();
             MinecraftServer server = level.getServer();
-            BlockPos root = helper.absolutePos(new BlockPos(3, 0, 3));
+            BlockPos root = helper.absolutePos(new BlockPos(3, raise, 3));
             level.setBlock(root, Blocks.DIRT.defaultBlockState(), 2);
             boolean[] succeeded = {false};
             server.getCommands().performPrefixedCommand(

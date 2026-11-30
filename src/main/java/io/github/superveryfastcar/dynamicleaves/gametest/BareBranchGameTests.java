@@ -46,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -1227,7 +1228,7 @@ public final class BareBranchGameTests {
         ServerLevel level = helper.getLevel();
         LeafWalker walker = LeafWalker.of(level);
         LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
-        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        Tree tree = plantAcrossASectionBorder(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
         try {
             Map<BlockPos, BlockState> summer = settle(tree);
             LeafWalker.fixClock(clockOn(Season.WINTER, 3));
@@ -1241,6 +1242,30 @@ public final class BareBranchGameTests {
         // in reach. Its end is waited for, so that afterwards only the
         // chunk where leaf blocks are noticed is at work.
         whenIdle(helper, tree, walker, 600, () -> putLeavesIntoTheBareCrown(helper, tree, walker));
+    }
+
+    /**
+     * Plants a tree so that the border between two sections of 16 blocks
+     * runs through the middle of its crown: first where the tests plant
+     * trees, to measure the crown, then once more that much higher, on a
+     * block of dirt in the air. (Where the crown of a tree on the floor of
+     * the test's area lies against the section borders depends on the
+     * height of the test world's floor.)
+     */
+    private static Tree plantAcrossASectionBorder(GameTestHelper helper, String species, String code) {
+        Tree measured = Tree.plant(helper, species, code);
+        check(!measured.leaves.isEmpty(), "the tree has leaf blocks");
+        int low = Integer.MAX_VALUE;
+        int high = Integer.MIN_VALUE;
+        for (BlockPos pos : measured.leaves) {
+            low = Math.min(low, pos.getY());
+            high = Math.max(high, pos.getY());
+        }
+        measured.remove();
+        int middle = Math.floorDiv(low + high, 2);
+        // The next border above the middle, 1 to 16 blocks up.
+        int raise = SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(middle) + 1) - middle;
+        return Tree.plant(helper, species, code, 0, raise);
     }
 
     /** Runs a later part of a test once the walker has got through its round: no chunk is waiting for a look. */
