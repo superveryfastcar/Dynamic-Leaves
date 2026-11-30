@@ -1139,100 +1139,281 @@ public final class TreeYearGameTests {
      * throws, says nothing.
      */
     private static int said(GameTestHelper helper, String line) {
-        MinecraftServer server = helper.getLevel().getServer();
-        int[] lines = {0};
-        CommandSourceStack source = new CommandSourceStack(new CommandSource() {
-            @Override
-            public void sendSystemMessage(Component message) {
-                lines[0]++;
-                DynamicLeaves.LOGGER.info("Dynamic Leaves test: /{} said: {}", line, message.getString());
-            }
-
-            @Override
-            public boolean acceptsSuccess() {
-                return true;
-            }
-
-            @Override
-            public boolean acceptsFailure() {
-                return true;
-            }
-
-            @Override
-            public boolean shouldInformAdmins() {
-                return false;
-            }
-        }, Vec3.atLowerCornerOf(helper.absolutePos(BlockPos.ZERO)), Vec2.ZERO, helper.getLevel(),
-                Commands.LEVEL_OWNERS, "Dynamic Leaves test", Component.literal("Dynamic Leaves test"), server, null);
-        server.getCommands().performPrefixedCommand(source, line);
-        return lines[0];
+        return new Heard(helper).run(line).size();
     }
 
     /**
-     * The whole way out, as a player walks it: the sweep starts, says how
-     * far it is, refuses to have the bare blocks switched back on while it
-     * runs, and stops.
-     *
-     * <p>It is stopped before the server has ticked once, so no chunk is
-     * visited: what the sweep does to a chunk is tested by
-     * {@link #theSweepRestoresLeaves}. What is tested here is the command
-     * and the state around it.</p>
-     *
-     * <p>In a batch of its own, because it changes the settings (the
-     * commands also write the settings file, as they do in a game), and
-     * changed settings hand the walker new settings from under any test
-     * that is in the middle of something. The settings screen's part is
-     * played without writing the file (see
-     * {@link SettingsScreenCheck#announceChange}); the file the commands
-     * wrote is put back at the end.</p>
+     * A command source for the tests that keeps every line it is told and
+     * writes it to the log: what a command answers at once, and what it is
+     * told long after (the sweep of {@code /dynamicleaves restore} reports
+     * to whoever started it). Only the server's thread tells it anything.
      */
-    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 600)
+    private static final class Heard {
+
+        /** Every line told so far, oldest first. */
+        final List<String> lines = new ArrayList<>();
+
+        private final MinecraftServer server;
+        private final CommandSourceStack source;
+
+        /** The command run last, for the log. */
+        private String command = "";
+
+        Heard(GameTestHelper helper) {
+            server = helper.getLevel().getServer();
+            source = new CommandSourceStack(new CommandSource() {
+                @Override
+                public void sendSystemMessage(Component message) {
+                    lines.add(message.getString());
+                    DynamicLeaves.LOGGER.info("Dynamic Leaves test: told after /{}: {}", command, message.getString());
+                }
+
+                @Override
+                public boolean acceptsSuccess() {
+                    return true;
+                }
+
+                @Override
+                public boolean acceptsFailure() {
+                    return true;
+                }
+
+                @Override
+                public boolean shouldInformAdmins() {
+                    return false;
+                }
+            }, Vec3.atLowerCornerOf(helper.absolutePos(BlockPos.ZERO)), Vec2.ZERO, helper.getLevel(),
+                    Commands.LEVEL_OWNERS, "Dynamic Leaves test", Component.literal("Dynamic Leaves test"), server, null);
+        }
+
+        /** Runs a command as this source and gives back the lines it answered with at once. */
+        List<String> run(String line) {
+            command = line;
+            int before = lines.size();
+            server.getCommands().performPrefixedCommand(source, line);
+            return List.copyOf(lines.subList(before, lines.size()));
+        }
+
+        /** How many of the lines told so far hold the given words. */
+        int count(String words) {
+            int found = 0;
+            for (String told : lines) {
+                if (told.contains(words)) {
+                    found++;
+                }
+            }
+            return found;
+        }
+    }
+
+    /** A condition that a later part of a test waits for. */
+    @FunctionalInterface
+    private interface Holds {
+        boolean now();
+    }
+
+    /**
+     * Runs the next part of a test once a condition holds, looking again
+     * every tick. If it does not hold by the deadline, the test fails and
+     * says what it waited for. The test server does not wait between
+     * ticks, so the deadline is in real time: ticks are no measure of time
+     * there. The game fails the test if the part throws.
+     *
+     * @param deadline the last moment to wait for, from {@link System#nanoTime}
+     * @param what     what is waited for, for the failure message
+     */
+    private static void when(GameTestHelper helper, long deadline, String what, Holds condition, Runnable part) {
+        helper.runAfterDelay(1, () -> {
+            if (condition.now()) {
+                part.run();
+            } else if (System.nanoTime() - deadline > 0) {
+                throw failure("the test waited in vain for " + what);
+            } else {
+                when(helper, deadline, what, condition, part);
+            }
+        });
+    }
+
+    /** The leaf spots of a tree that hold a bare block now. */
+    private static Set<BlockPos> bareSpots(Tree tree) {
+        Set<BlockPos> bare = new LinkedHashSet<>();
+        for (Map.Entry<BlockPos, BlockState> spot : crown(tree).entrySet()) {
+            if (spot.getValue().getBlock() instanceof BareLeavesBlock) {
+                bare.add(spot.getKey());
+            }
+        }
+        return bare;
+    }
+
+    /** The chunks a tree's crown reaches into. */
+    private static Set<ChunkPos> crownChunks(Tree tree) {
+        Set<ChunkPos> chunks = new LinkedHashSet<>();
+        for (BlockPos spot : crown(tree).keySet()) {
+            chunks.add(new ChunkPos(spot));
+        }
+        return chunks;
+    }
+
+    /** What the sweep tells whoever started it when the bare blocks are switched on behind it. */
+    private static final String SWITCHED_ON = "Bare blocks were switched on in the settings";
+
+    /** What a sweep that ends, finished or stopped, says while the bare blocks are on in the settings. */
+    private static final String COME_BACK = "the bare blocks are switched on in the settings";
+
+    /** How long the restore test waits for something before it gives up, in billionths of a second. */
+    private static final long PATIENCE = 10_000_000_000L;
+
+    /**
+     * The whole way out, as a player walks it, with the bare blocks
+     * switched on behind the sweep.
+     *
+     * <ol>
+     *   <li>The sweep starts, switches the bare blocks off and says how
+     *       far it is. It refuses to have them switched back on with the
+     *       command, and it does not start twice.</li>
+     *   <li>The settings screen cannot refuse, so it switches them on.
+     *       Whoever started the sweep is told, once, that they wait for
+     *       it.</li>
+     *   <li>Every way the walkers change blocks holds them off while the
+     *       sweep runs: the sweep's own pass over a chunk
+     *       ({@link LeafWalker#sweep}), a look at a chunk
+     *       ({@link LeafWalker#walkNow}), a leaf block that comes into a
+     *       spot ({@link LeafWalker#fit}) and the walkers' own rounds.</li>
+     *   <li>The sweep is stopped. The answer says that the bare blocks
+     *       come back now, and they do.</li>
+     * </ol>
+     *
+     * <p>It is all tested on a real oak in a winter made by hand
+     * ({@link LeafWalker#fixClock}). Its crown goes bare first, so that a
+     * bare block made where none may be shows, and so does a leaf the
+     * sweep failed to give back. The walkers' round is watched with room
+     * for every chunk in reach in one tick, so that it is over long
+     * before the sweep could be; the sweep is stopped right after. What a
+     * whole sweep does to a chunk is tested by
+     * {@link #theSweepRestoresLeaves}.</p>
+     *
+     * <p>In a batch of its own, because it changes the settings, and the
+     * commands write the settings file, as they do in a game. The
+     * settings screen's part is played as its "Done" plays it, with a
+     * save: a change that was only set would be undone when NeoForge's
+     * file watcher reads back the file the commands wrote. At the end the
+     * file is put back as it was, and the test waits until the watcher
+     * has read it back ({@link SettingsFileWatch}), so that the reload
+     * cannot hand the walkers the file's settings in the middle of a later
+     * test. A test that fails on the way puts the file back all the same
+     * ({@link SettingsScreenCheck#restoreAfterTest}), but nothing waits
+     * for the watcher then.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 20000)
     public static void theRestoreCommandRunsAndStops(GameTestHelper helper) {
         check(!Restore.isRunning(), "no restore is running to begin with");
+        ServerLevel level = helper.getLevel();
+        LeafWalker walker = LeafWalker.of(level);
         boolean bareBefore = DynamicLeavesConfig.BARE_BLOCKS.get();
-        try {
-            check(said(helper, "dynamicleaves restore 1") >= 1, "/dynamicleaves restore 1 starts the sweep and says so");
-            check(Restore.isRunning(), "the sweep is running now");
-            check(!DynamicLeavesConfig.BARE_BLOCKS.get(), "it switched the bare blocks off first, or it would undo itself");
-            Restore.Progress at = Restore.progress();
-            check(at != null, "it says how far it is");
-            check(at.regions() >= 0 && at.chunksVisited() == 0, "nothing is visited before the first tick: " + at);
-            check(said(helper, "dynamicleaves restore status") >= 1, "/dynamicleaves restore status answers while it runs");
-
-            // Switching the bare blocks back on now would leave half a
-            // world either way, so the command refuses.
-            check(said(helper, "dynamicleaves bare on") >= 1, "/dynamicleaves bare on answers");
-            check(!DynamicLeavesConfig.BARE_BLOCKS.get(), "and it refused: the bare blocks are still off");
-
-            check(said(helper, "dynamicleaves restore") >= 1, "a second /dynamicleaves restore answers");
-            check(Restore.isRunning(), "and the first sweep is still the one running");
-
-            // The settings screen cannot refuse: it changes the setting and
-            // tells the mod. Then the bare blocks wait for the sweep.
-            DynamicLeavesConfig.BARE_BLOCKS.set(true);
-            SettingsScreenCheck.announceChange(DynamicLeaves.MOD_ID, DynamicLeavesConfig.SPEC);
-            check(LeafWalker.settings().enabled(), "the walkers were handed the setting from the settings screen");
-            check(!LeafWalker.bareBlocksNow(), "but they make no bare blocks while the sweep runs");
-
-            check(said(helper, "dynamicleaves restore stop") >= 1, "/dynamicleaves restore stop answers");
-            check(!Restore.isRunning(), "the sweep has stopped");
-            check(Restore.progress() == null, "and there is nothing to say about one any more");
-            check(LeafWalker.bareBlocksNow(), "now the bare blocks switched on from the settings screen are back");
-            DynamicLeavesConfig.BARE_BLOCKS.set(false);
-            SettingsScreenCheck.announceChange(DynamicLeaves.MOD_ID, DynamicLeavesConfig.SPEC);
-            check(!LeafWalker.bareBlocksNow(), "and off again for the rest of the test");
-
-            // Now it may be switched back on.
-            check(said(helper, "dynamicleaves bare on") >= 1, "/dynamicleaves bare on answers again");
-            check(DynamicLeavesConfig.BARE_BLOCKS.get(), "and this time it switched them on");
-            helper.succeed();
-        } finally {
+        SettingsFileWatch.listen();
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", Tree.storedCode("dynamictrees:oak", 0));
+        // Pass, fail or time out: no sweep is left running, the file is as it
+        // was, the date and the walkers' settings are handed back and the tree
+        // is gone. Once only: a test that passes does it itself, before it waits
+        // for the watcher.
+        boolean[] putBack = {false};
+        Runnable putAllBack = () -> {
+            if (putBack[0]) {
+                return;
+            }
+            putBack[0] = true;
             Restore.stop();
-            if (DynamicLeavesConfig.SPEC.isLoaded() && DynamicLeavesConfig.BARE_BLOCKS.get() != bareBefore) {
+            if (DynamicLeavesConfig.SPEC.isLoaded()) {
+                // Always written: a test that failed half way can leave the
+                // value in use and the file apart, whatever the value is.
                 DynamicLeavesConfig.BARE_BLOCKS.set(bareBefore);
                 DynamicLeavesConfig.SPEC.save();
             }
+            tidy(tree);
+        };
+        SettingsScreenCheck.restoreAfterTest(helper, putAllBack);
+
+        // A bare crown to begin with.
+        LeafWalker.fixClock(clockOn(Season.WINTER, 1));
+        LeafWalker.setSettings(new WalkSettings(true, 4096, 65536, 50.0));
+        walkAll(level, tree);
+        Set<BlockPos> wentBare = bareSpots(tree);
+        check(!wentBare.isEmpty(), "the oak's crown went bare in winter");
+
+        Heard starter = new Heard(helper);
+        check(!starter.run("dynamicleaves restore 1").isEmpty(), "/dynamicleaves restore 1 starts the sweep and says so");
+        check(Restore.isRunning(), "the sweep is running now");
+        check(!DynamicLeavesConfig.BARE_BLOCKS.get(), "it switched the bare blocks off first, or it would undo itself");
+        check(!LeafWalker.settings().enabled(), "and the walkers were handed that");
+        Restore.Progress at = Restore.progress();
+        check(at != null, "it says how far it is");
+        check(at.regions() >= 0 && at.chunksVisited() == 0, "nothing is visited before the first tick: " + at);
+        check(said(helper, "dynamicleaves restore status") >= 1, "/dynamicleaves restore status answers while it runs");
+
+        // Switching the bare blocks back on now would leave half a
+        // world either way, so the command refuses.
+        check(said(helper, "dynamicleaves bare on") >= 1, "/dynamicleaves bare on answers");
+        check(!DynamicLeavesConfig.BARE_BLOCKS.get(), "and it refused: the bare blocks are still off");
+
+        check(said(helper, "dynamicleaves restore") >= 1, "a second /dynamicleaves restore answers");
+        check(Restore.isRunning(), "and the first sweep is still the one running");
+
+        // The settings screen cannot refuse: it changes the setting and saves the file.
+        DynamicLeavesConfig.BARE_BLOCKS.set(true);
+        DynamicLeavesConfig.SPEC.save();
+        check(LeafWalker.settings().enabled(), "the walkers were handed the setting from the settings screen");
+        check(!LeafWalker.bareBlocksNow(), "but they make no bare blocks while the sweep runs");
+        check(starter.count(SWITCHED_ON) == 1, "whoever started the sweep was told that the bare blocks wait for it: "
+                + starter.lines);
+        // The same news comes again when NeoForge's file watcher reads the file back.
+        SettingsScreenCheck.announceChange(DynamicLeaves.MOD_ID, DynamicLeavesConfig.SPEC);
+        check(starter.count(SWITCHED_ON) == 1, "and is not told twice: " + starter.lines);
+
+        // Every way the walkers change blocks waits for the sweep. The
+        // sweep's own pass over the tree's chunks gives the leaves back,
+        for (ChunkPos chunk : crownChunks(tree)) {
+            walker.sweep(level.getChunk(chunk.x, chunk.z));
         }
+        check(bareSpots(tree).isEmpty(), "the sweep's pass gave the oak every leaf back: " + bareSpots(tree));
+        // a look at a chunk makes no bare block,
+        walkAll(level, tree);
+        check(bareSpots(tree).isEmpty(), "a look at the oak's chunks made no bare block: " + bareSpots(tree));
+        // a leaf block that comes into a spot stays one,
+        BlockPos spot = wentBare.iterator().next();
+        BlockState leaf = level.getBlockState(spot);
+        check(LeafWalker.fit(level, spot, leaf) == leaf,
+                "a leaf block that comes into " + spot + ", which is bare in winter, stays a leaf block");
+        // and the walkers' own rounds make none either.
+        LeafWalker.setSettings(new WalkSettings(true, 4096, 65536, 50.0));
+        long roundsBefore = walker.counters()[LeafWalker.ROUNDS];
+        when(helper, System.nanoTime() + PATIENCE, "the walkers to go round the chunks in reach",
+                () -> walker.counters()[LeafWalker.ROUNDS] > roundsBefore && walker.pending() == 0, () -> {
+            check(Restore.isRunning(), "the sweep was still running while the walkers went round");
+            check(bareSpots(tree).isEmpty(), "the walkers' round made no bare block: " + bareSpots(tree));
+
+            List<String> answer = starter.run("dynamicleaves restore stop");
+            check(!answer.isEmpty(), "/dynamicleaves restore stop answers");
+            check(!Restore.isRunning(), "the sweep has stopped");
+            check(Restore.progress() == null, "and there is nothing to say about one any more");
+            check(answer.stream().anyMatch(told -> told.contains(COME_BACK)),
+                    "the answer says that the bare blocks switched on in the settings come back now: " + answer);
+            check(LeafWalker.bareBlocksNow(), "the bare blocks switched on from the settings screen are back");
+            walkAll(level, tree);
+            check(!bareSpots(tree).isEmpty(), "and the walkers make them again: the oak's crown is bare");
+
+            DynamicLeavesConfig.BARE_BLOCKS.set(false);
+            DynamicLeavesConfig.SPEC.save();
+            check(!LeafWalker.bareBlocksNow(), "the settings screen switches them off again");
+
+            // Now the command may switch them back on.
+            check(said(helper, "dynamicleaves bare on") >= 1, "/dynamicleaves bare on answers again");
+            check(DynamicLeavesConfig.BARE_BLOCKS.get(), "and this time it switched them on");
+
+            putAllBack.run();
+            long written = System.nanoTime();
+            when(helper, written + PATIENCE, "NeoForge's file watcher to read back the settings file the test put back",
+                    () -> !SettingsFileWatch.watching() || SettingsFileWatch.readBackSince(written), helper::succeed);
+        });
     }
 
     /**

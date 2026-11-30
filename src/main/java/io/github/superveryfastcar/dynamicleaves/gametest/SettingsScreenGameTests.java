@@ -1,8 +1,12 @@
 package io.github.superveryfastcar.dynamicleaves.gametest;
 
+import com.dtteam.dynamictrees.api.season.SeasonManager;
+import com.dtteam.dynamictrees.systems.season.NormalSeasonManager;
+import com.dtteam.dynamictrees.systems.season.SeasonCompatibilityHandler;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeavesConfig;
 import io.github.superveryfastcar.dynamicleaves.client.DynamicLeavesClientConfig;
+import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.gametest.framework.GameTest;
@@ -52,10 +56,18 @@ public final class SettingsScreenGameTests {
      * sign-up back.
      *
      * <p>The test changes the setting the way the settings screen does
-     * ({@code set()}), checks that {@link DynamicLeavesConfig#seasonSource()}
-     * still gives the value of the game's start, and puts the old value
-     * back. It has a batch of its own, so no other test reads the setting
-     * while it is changed.</p>
+     * ({@code set()}) and checks that {@link DynamicLeavesConfig#seasonSource()}
+     * still gives the value of the game's start. Then it does what happens
+     * before every world starts ({@link TreeSeasons#install}), with another
+     * season source in Dynamic Trees' place: if the game started with the
+     * setting on, Dynamic Leaves must take its place back, although the
+     * screen has just switched the setting off; if the game started with it
+     * off, Dynamic Leaves must stay out, although the screen has just
+     * switched it on. (With the setting on, a source that Dynamic Trees'
+     * own settings name instead is left alone; then there is nothing to
+     * take back, and that part is skipped.) The old value and Dynamic
+     * Trees' season source are put back at the end. It has a batch of its
+     * own, so no other test reads the setting while it is changed.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_settings_restart")
     public static void seasonSourceWaitsForAGameRestart(GameTestHelper helper) {
@@ -64,13 +76,28 @@ public final class SettingsScreenGameTests {
         }
         boolean atStart = DynamicLeavesConfig.seasonSource();
         boolean before = DynamicLeavesConfig.SEASON_SOURCE.getRaw();
+        SeasonManager sourceBefore = SeasonCompatibilityHandler.getSeasonManager();
         try {
             DynamicLeavesConfig.SEASON_SOURCE.set(!before);
             helper.assertTrue(DynamicLeavesConfig.seasonSource() == atStart,
                     "seasonSource() followed a change made while the game runs, but Dynamic Leaves' sign-up with"
                             + " Dynamic Trees cannot change until the game starts again");
+
+            SeasonCompatibilityHandler.setSeasonManager(NormalSeasonManager.NULL.get());
+            TreeSeasons.install();
+            boolean installed = SeasonCompatibilityHandler.getSeasonManager() instanceof TreeSeasons;
+            if (atStart && sourceBefore instanceof TreeSeasons) {
+                helper.assertTrue(installed, "before a world starts, Dynamic Leaves did not take its place back as"
+                        + " Dynamic Trees' season source after the screen switched the setting off; it must keep to"
+                        + " the value of the game's start");
+            } else if (!atStart) {
+                helper.assertFalse(installed, "before a world starts, Dynamic Leaves made itself Dynamic Trees' season"
+                        + " source after the screen switched the setting on; it must keep to the value of the game's"
+                        + " start");
+            }
         } finally {
             DynamicLeavesConfig.SEASON_SOURCE.set(before);
+            SeasonCompatibilityHandler.setSeasonManager(sourceBefore);
         }
         helper.succeed();
     }

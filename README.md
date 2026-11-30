@@ -259,7 +259,7 @@ The setting `layeredLimbs` of 0.6.0 to 0.7.1 is gone with the limbs in layers. A
 Bare blocks are blocks of Dynamic Leaves. If the mod is removed while a world holds them, the game turns them into air, and Dynamic Trees then lets the twigs of those trees rot and grow anew. To avoid that:
 
 1. Run `/dynamicleaves restore`. It switches the bare blocks off and then gives every chunk that was ever written to disk its leaf blocks back, a few chunks per tick. It says how far it is while it runs, and you can keep playing.
-2. Wait for the line that says it is done, then remove the mod.
+2. Wait for the line that says it is done, then remove the mod. If that line says the bare blocks are switched on in the settings (someone switched them on while the sweep ran), switch them off with `/dynamicleaves bare off` and run the restore again. `/dynamicleaves restore stop` says the same when the sweep is stopped.
 
 In summer there is nothing to do: no tree holds a bare block then. The sweep reads every chunk of the world from disk, and loads and saves the ones with bare blocks, so it takes a while on a world that has been played for long.
 
