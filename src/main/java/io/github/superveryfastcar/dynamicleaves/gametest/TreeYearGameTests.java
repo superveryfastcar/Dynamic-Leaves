@@ -45,6 +45,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -1286,14 +1287,18 @@ public final class TreeYearGameTests {
 
             // A region file shorter than its table of contents names no chunk either,
             // not even the entries it has the bytes for; nor does an empty one. The
-            // game can leave such a file behind. (Since 0.8.1 quietly: before, each
-            // of them put a warning with the whole error into the log.)
+            // game can leave such a file behind. Since 0.8.1 quietly: before, each
+            // of them put a warning with the whole error into the log, so the
+            // lines the mod logs meanwhile are counted.
             Path cut = folder.resolve("r.1.1.mca");
             Files.write(cut, Arrays.copyOf(header, 100));
-            check(Restore.chunksWrittenIn(cut).length == 0, "a region file cut short in its table of contents names no chunk");
             Path nothing = folder.resolve("r.1.2.mca");
             Files.write(nothing, new byte[0]);
-            check(Restore.chunksWrittenIn(nothing).length == 0, "an empty region file names no chunk");
+            try (LogLines log = new LogLines(DynamicLeaves.class.getName())) {
+                check(Restore.chunksWrittenIn(cut).length == 0, "a region file cut short in its table of contents names no chunk");
+                check(Restore.chunksWrittenIn(nothing).length == 0, "an empty region file names no chunk");
+                check(log.count(folder.toString()) == 0, "and neither puts a line into the log: " + log.lines());
+            }
 
             // A file that is not there, and one whose name is not a
             // region's, give nothing and throw nothing.
@@ -1386,7 +1391,11 @@ public final class TreeYearGameTests {
         return section;
     }
 
-    /** Holds the test chunks of the restore tests while bare blocks are put into them, and the new land of {@link #theLastPassSweepsLandNoRegionFileNames}. */
+    /**
+     * Holds the test chunks of the restore tests while bare blocks are put
+     * into them, and the new land of {@link #theLastPassSweepsLandNoRegionFileNames}
+     * and {@link #theSweepWaitsForLandTheGameIsUnloading}.
+     */
     private static final TicketType<ChunkPos> TEST_TICKET = TicketType.create("dynamicleaves_test", Comparator.comparingLong(ChunkPos::toLong));
 
     /** The last thing the sweep says, with how many chunks it looked at and how many blocks it restored. */
@@ -1506,69 +1515,300 @@ public final class TreeYearGameTests {
 
     /**
      * Land that no region file names yet is swept too, in the last pass over
-     * the chunks the game holds (since 0.8.1). The game can make land after
-     * the worlds were last written and be unable to write it when the sweep
-     * begins, because its own work on the land still holds it; then no
-     * region file names that land while the sweep goes through them. Here
-     * such land is made while the sweep is going through the Overworld's
-     * region files, far out where no region file is, and bare blocks are
-     * put into it. By the end of the sweep they are leaves again. Nothing of
-     * that land was on disk when the sweep listed the region files, so only
-     * the last pass, which sweeps what the game holds, can have done it.
+     * the chunks the region files did not name (since 0.8.1). The game can
+     * make land after the worlds were last written and be unable to write
+     * it when the sweep begins, because its own work on the land still
+     * holds it; then no region file names that land while the sweep goes
+     * through them. Here two pieces of such land are made while the sweep
+     * is going through the Overworld's region files, far out where no region
+     * file is, and bare blocks are put into both:
+     * <ul>
+     *   <li>the first stays held by the test until the end, on a ticket that
+     *       keeps it loaded but not ticking, so the walker leaves it alone:
+     *       the last pass finds it among the chunks the game holds;</li>
+     *   <li>the second is let go at once, and the game unloads it and writes
+     *       it, bare blocks and all, while the sweep is still in the region
+     *       files: the last pass finds it among the chunks the game
+     *       unloaded meanwhile, reads it from disk and loads it.</li>
+     * </ul>
+     * By the end of the sweep the bare blocks of both are leaves again, and
+     * the data written for the second names no bare block. Nothing of that
+     * land was on disk when the sweep listed the region files, so only the
+     * last pass can have done it.
      *
-     * <p>The new land stays held by the test until the end, on a ticket
-     * that keeps it loaded but not ticking, so the walker leaves it alone.
-     * In a batch of its own, as every test that runs a whole sweep.</p>
+     * <p>The sweep sets out one chunk per tick, so that it is still in the
+     * region files when the game has unloaded the second piece of land; the
+     * test makes sure of that before it goes on. In a batch of its own, as
+     * every test that runs a whole sweep.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore_new_land", timeoutTicks = 150_000)
     public static void theLastPassSweepsLandNoRegionFileNames(GameTestHelper helper) {
         check(!Restore.isRunning(), "no restore is running to begin with");
         ServerLevel level = helper.getLevel();
         ServerChunkCache source = level.getChunkSource();
-        ChunkPos fresh = unvisitedChunk(level);
+        ChunkPos held = unvisitedChunk(level);
+        ChunkPos gone = unvisitedChunk(level, held);
         Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
         BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
+        Set<String> names = Restore.bareNames();
+        List<String> said = new ArrayList<>();
+        check(Restore.start(level.getServer(), said::add, Restore.MIN_CHUNKS_PER_TICK), "the sweep starts");
+        awaitThen(helper, 4000, "the sweep to list the Overworld's region files", () -> regionFilesListed(said), () -> {
+            check(said.stream().noneMatch(line -> line.contains(Restore.LAST_PASS)), "the sweep has not come to its last pass yet: " + said);
+            check(!Files.exists(regionFile(level, held)) && !Files.exists(regionFile(level, gone)), "there is no region file for the new land");
+            // Make the land now and put the bare blocks in. The sweep runs on
+            // this thread too, so it waits until this is done.
+            List<BlockPos> heldSpots = makeLandWithBareBlocks(level, held, bare);
+            List<BlockPos> goneSpots;
+            try {
+                goneSpots = makeLandWithBareBlocks(level, gone, bare);
+            } catch (RuntimeException | Error failed) {
+                source.removeRegionTicket(TEST_TICKET, held, 0, held);
+                throw failed;
+            }
+            // The game unloads the second piece in the next tick and writes it.
+            source.removeRegionTicket(TEST_TICKET, gone, 0, gone);
+            awaitThen(helper, 1200, "the game to unload the second piece of new land", () -> notHeld(level, gone), () -> {
+                check(said.stream().noneMatch(line -> line.contains(Restore.LAST_PASS)),
+                        "the game unloaded the second piece of new land while the sweep was still in the region files: " + said);
+                awaitThen(helper, 100_000, "the sweep to end", () -> !Restore.isRunning(), () -> {
+                    String last = said.get(said.size() - 1);
+                    try {
+                        check(said.stream().anyMatch(line -> line.startsWith(OVERWORLD + Restore.LAST_PASS)),
+                                "last, the sweep went over the chunks the Overworld's region files did not name: " + said);
+                        for (BlockPos spot : heldSpots) {
+                            check(level.getBlockState(spot).getBlock() == oak, "the bare block at " + spot + " of the held land is an oak leaf block again: "
+                                    + level.getBlockState(spot));
+                        }
+                        Matcher end = RESTORED.matcher(last);
+                        check(end.find() && Long.parseLong(end.group(2)) >= heldSpots.size() + goneSpots.size(),
+                                "and the sweep counts the bare blocks of both pieces of land: " + last);
+                    } finally {
+                        source.removeRegionTicket(TEST_TICKET, held, 0, held);
+                    }
+                    readUntil(helper, level, gone, 1200, "the unloaded land to be written without bare blocks",
+                            data -> !Restore.holdsBareBlocks(data, names), restored -> {
+                                check(ChunkSerializer.getChunkTypeFromTag(restored) == ChunkType.LEVELCHUNK, "the unloaded land is still a finished chunk");
+                                check(paletteNames(restored).contains("dynamictrees:oak_leaves"), "and holds oak leaves where its bare blocks were");
+                                helper.succeed();
+                            });
+                });
+            });
+        });
+    }
+
+    /**
+     * Land the game is unloading at the moment the sweep comes to its last
+     * pass is waited for, and swept once the game has written it (since
+     * 0.8.1). Such land is in none of the game's lists of chunks it holds,
+     * and the game tells of its unloading only when it hands it to be
+     * written; on a server that is behind that can take a while. The sweep
+     * lists it among the chunks it is unloading, and its look at the land
+     * waits until the game has written it: what is on disk until then is
+     * older, here nothing at all.
+     *
+     * <p>Here new land, far out where no region file is, gets bare blocks
+     * while the sweep is in the Overworld's region files, and is let go.
+     * The game's unloading is taken as far as handing the land over to be
+     * unloaded, and then held there: saving is switched off in the test's
+     * world, as {@code /save-off} does, and the game unloads nothing while
+     * it may not save. A while into the last pass the sweep must still be
+     * running, waiting for the land. Then saving is switched back on, the
+     * game writes the land, and by the end of the sweep its data names no
+     * bare block.</p>
+     *
+     * <p>In a batch of its own, as every test that runs a whole sweep. If the
+     * test fails, saving is switched back on.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore_unloading", timeoutTicks = SAVING_OFF_TIMEOUT_TICKS)
+    public static void theSweepWaitsForLandTheGameIsUnloading(GameTestHelper helper) {
+        check(!Restore.isRunning(), "no restore is running to begin with");
+        ServerLevel level = helper.getLevel();
+        ServerChunkCache source = level.getChunkSource();
+        ChunkPos land = unvisitedChunk(level);
+        Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
+        BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
+        Set<String> names = Restore.bareNames();
         List<String> said = new ArrayList<>();
         check(Restore.start(level.getServer(), said::add, Restore.DEFAULT_CHUNKS_PER_TICK), "the sweep starts");
-        String overworld = "Restoring leaves in the Overworld: ";
-        awaitThen(helper, 4000, "the sweep to list the Overworld's region files",
-                () -> said.stream().anyMatch(line -> line.startsWith(overworld) && line.endsWith(" region files to go through.")), () -> {
-                    check(said.stream().noneMatch(line -> line.contains(Restore.LAST_PASS)),
-                            "the sweep has not come to the chunks the game holds yet: " + said);
-                    check(!Files.exists(regionFile(level, fresh)), "there is no region file for the new land");
-                    // Make the land now, hold it, and put the bare blocks in quietly. The
-                    // sweep runs on this thread too, so it waits until this is done.
-                    List<BlockPos> spots = new ArrayList<>();
-                    source.addRegionTicket(TEST_TICKET, fresh, 0, fresh);
-                    try {
-                        LevelChunk chunk = level.getChunk(fresh.x, fresh.z);
-                        for (int i = 0; i < 6; i++) {
-                            BlockPos spot = new BlockPos(fresh.getMinBlockX() + 2 + 2 * i, level.getMinBuildHeight() + 30 + i, fresh.getMinBlockZ() + 5);
-                            level.setBlock(spot, bare, 2 | 16);
-                            check(chunk.getBlockState(spot) == bare, "a bare block is put into the new land at " + spot);
-                            spots.add(spot);
-                        }
-                    } catch (RuntimeException | Error failed) {
-                        source.removeRegionTicket(TEST_TICKET, fresh, 0, fresh);
-                        throw failed;
-                    }
-                    awaitThen(helper, 100_000, "the sweep to end", () -> !Restore.isRunning(), () -> {
-                        try {
-                            check(said.stream().anyMatch(line -> line.startsWith(overworld + Restore.LAST_PASS)),
-                                    "last, the sweep went over the chunks the Overworld holds: " + said);
-                            for (BlockPos spot : spots) {
-                                check(level.getBlockState(spot).getBlock() == oak, "the bare block at " + spot + " is an oak leaf block again: "
-                                        + level.getBlockState(spot));
-                            }
-                            String last = said.get(said.size() - 1);
-                            Matcher end = RESTORED.matcher(last);
-                            check(end.find() && Long.parseLong(end.group(2)) >= spots.size(), "and the sweep counts them: " + last);
-                        } finally {
-                            source.removeRegionTicket(TEST_TICKET, fresh, 0, fresh);
-                        }
-                        helper.succeed();
+        awaitThen(helper, 4000, "the sweep to list the Overworld's region files", () -> regionFilesListed(said), () -> {
+            check(said.stream().noneMatch(line -> line.contains(Restore.LAST_PASS)), "the sweep has not come to its last pass yet: " + said);
+            check(!Files.exists(regionFile(level, land)), "there is no region file for the new land");
+            List<BlockPos> spots = makeLandWithBareBlocks(level, land, bare);
+            holdBeingUnloaded(level, land);
+            awaitThen(helper, 20_000, "the sweep's last pass over the Overworld",
+                    () -> !Restore.isRunning() || said.stream().anyMatch(line -> line.startsWith(OVERWORLD + Restore.LAST_PASS)), () -> {
+                        check(Restore.isRunning(), "the sweep came to its last pass over the Overworld: " + said);
+                        afterTicks(helper, WAIT_FOR_UNLOADING_TICKS, () -> {
+                            check(Restore.beingUnloaded(level, land), "the game is still unloading the land");
+                            check(Restore.isRunning(), "and the sweep waits for it: " + said);
+                            level.noSave = false;
+                            awaitThen(helper, 100_000, "the sweep to end", () -> !Restore.isRunning(), () -> {
+                                String last = said.get(said.size() - 1);
+                                Matcher end = RESTORED.matcher(last);
+                                check(end.find() && Long.parseLong(end.group(2)) >= spots.size(), "the sweep counts the land's bare blocks: " + last);
+                                readUntil(helper, level, land, 1200, "the land to be written without bare blocks",
+                                        data -> !Restore.holdsBareBlocks(data, names), restored -> {
+                                            check(ChunkSerializer.getChunkTypeFromTag(restored) == ChunkType.LEVELCHUNK, "the land is a finished chunk");
+                                            check(paletteNames(restored).contains("dynamictrees:oak_leaves"), "and holds oak leaves where its bare blocks were");
+                                            helper.succeed();
+                                        });
+                            });
+                        });
                     });
-                });
+        });
+    }
+
+    /**
+     * A chunk that does not come within a minute is given up on (since
+     * 0.8.1): the sweep goes on without it, says in its last message how
+     * many chunks it left as they are, and names each in the log. Set up as
+     * {@link #theSweepWaitsForLandTheGameIsUnloading}, but saving stays off
+     * until the sweep has ended, so the game never writes the land while
+     * the sweep waits for it. Afterwards the land is written with its bare
+     * blocks as they were. (The minute is counted in ticks, 1,200 of them,
+     * which a test server goes through in a second or two.)
+     *
+     * <p>In a batch of its own, as every test that runs a whole sweep. If the
+     * test fails, saving is switched back on.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore_give_up", timeoutTicks = SAVING_OFF_TIMEOUT_TICKS)
+    public static void theSweepGivesUpOnLandThatDoesNotCome(GameTestHelper helper) {
+        check(!Restore.isRunning(), "no restore is running to begin with");
+        ServerLevel level = helper.getLevel();
+        ChunkPos land = unvisitedChunk(level);
+        Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
+        BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
+        Set<String> names = Restore.bareNames();
+        List<String> said = new ArrayList<>();
+        check(Restore.start(level.getServer(), said::add, Restore.DEFAULT_CHUNKS_PER_TICK), "the sweep starts");
+        awaitThen(helper, 4000, "the sweep to list the Overworld's region files", () -> regionFilesListed(said), () -> {
+            check(said.stream().noneMatch(line -> line.contains(Restore.LAST_PASS)), "the sweep has not come to its last pass yet: " + said);
+            check(!Files.exists(regionFile(level, land)), "there is no region file for the new land");
+            makeLandWithBareBlocks(level, land, bare);
+            holdBeingUnloaded(level, land);
+            awaitThen(helper, 40_000, "the sweep to end without the land", () -> !Restore.isRunning(), () -> {
+                level.noSave = false;
+                check(said.stream().anyMatch(line -> line.startsWith(OVERWORLD + Restore.LAST_PASS)),
+                        "the sweep came to its last pass over the Overworld: " + said);
+                String last = said.get(said.size() - 1);
+                Matcher missed = MISSED.matcher(last);
+                check(missed.find() && Long.parseLong(missed.group(1)) >= 1, "the sweep says it left chunks as they are: " + last);
+                readUntil(helper, level, land, 1200, "the land to be written with its bare blocks as they were",
+                        data -> Restore.holdsBareBlocks(data, names), data -> helper.succeed());
+            });
+        });
+    }
+
+    /**
+     * The time limit of the tests that switch saving off: far above what
+     * their own waits allow (at most tens of thousands of ticks, or
+     * {@link #PATIENCE_NANOS} of real time), so that a wait that gives up
+     * always does so first and switches saving back on
+     * ({@link #cleanUpAfterFailure}). If the test server's own limit came
+     * first, nothing would switch it back on, and no chunk of the test
+     * world would be unloaded again. The test server goes through several
+     * thousand ticks a second while it has nothing else to do.
+     */
+    private static final int SAVING_OFF_TIMEOUT_TICKS = 2_000_000;
+
+    /** What the sweep's last message says about chunks it gave up on. */
+    private static final Pattern MISSED = Pattern.compile("(\\d+) chunks could not be loaded and were left as they are");
+
+    /**
+     * Lets go of land the test holds and works the game's unloading through
+     * as far as handing the land over to be unloaded, with no time to spare
+     * for the unloading itself, and holds it there: saving is switched off
+     * in the test's world, as {@code /save-off} does, and the game unloads
+     * nothing while it may not save. Each round hands over up to 200 chunks
+     * (the land and the half-made chunks around it); one more round takes
+     * the land off the list of chunks the game holds. The test switches
+     * saving back on itself, and {@link #cleanUpAfterFailure} does if it
+     * fails.
+     */
+    private static void holdBeingUnloaded(ServerLevel level, ChunkPos land) {
+        ServerChunkCache source = level.getChunkSource();
+        source.removeRegionTicket(TEST_TICKET, land, 0, land);
+        for (int round = 0; round < 20 && !Restore.beingUnloaded(level, land); round++) {
+            source.tick(() -> false, false);
+        }
+        source.tick(() -> false, false);
+        level.noSave = true;
+        check(Restore.beingUnloaded(level, land), "the game is unloading the land and has not written it");
+        check(source.chunkMap.getVisibleChunkIfPresent(land.toLong()) == null, "the land is not among the chunks the game holds");
+    }
+
+    /**
+     * How many ticks into the last pass {@link #theSweepWaitsForLandTheGameIsUnloading}
+     * holds the land back before it lets the game write it. Far below the
+     * time the sweep gives a chunk before it gives up on it (a minute of
+     * ticks), and enough for the sweep to have set out with the land: the
+     * last pass of a test world has few chunks.
+     */
+    private static final int WAIT_FOR_UNLOADING_TICKS = 40;
+
+    /** What the sweep says about the Overworld begins with this. */
+    private static final String OVERWORLD = "Restoring leaves in the Overworld: ";
+
+    /** Whether the sweep has said how many region files the Overworld has. */
+    private static boolean regionFilesListed(List<String> said) {
+        return said.stream().anyMatch(line -> line.startsWith(OVERWORLD) && line.endsWith(" region files to go through."));
+    }
+
+    /**
+     * Makes new land at a chunk, holds it on the test's ticket, puts six
+     * bare blocks into it quietly (no neighbor reacts), and waits until the
+     * game has finished its own work on the land, so that it can write and
+     * unload the land as soon as the ticket goes. The wait runs on the
+     * server's thread, doing the game's chunk tasks meanwhile, for at most
+     * {@link #PATIENCE_NANOS}: the game's task that made the land lets go
+     * of it a moment after the land is ready, on the threads that make
+     * land, and needs nothing of the server's thread for that. On failure
+     * the ticket is taken away again.
+     *
+     * @return the places of the six bare blocks
+     */
+    private static List<BlockPos> makeLandWithBareBlocks(ServerLevel level, ChunkPos land, BlockState bare) {
+        ServerChunkCache source = level.getChunkSource();
+        List<BlockPos> spots = new ArrayList<>();
+        source.addRegionTicket(TEST_TICKET, land, 0, land);
+        try {
+            LevelChunk chunk = level.getChunk(land.x, land.z);
+            for (int i = 0; i < 6; i++) {
+                BlockPos spot = new BlockPos(land.getMinBlockX() + 2 + 2 * i, level.getMinBuildHeight() + 30 + i, land.getMinBlockZ() + 5);
+                level.setBlock(spot, bare, 2 | 16);
+                check(chunk.getBlockState(spot) == bare, "a bare block is put into the new land at " + spot);
+                spots.add(spot);
+            }
+            ChunkHolder holder = source.chunkMap.getVisibleChunkIfPresent(land.toLong());
+            long until = System.nanoTime() + PATIENCE_NANOS;
+            while (holder != null && !holder.isReadyForSaving()) {
+                check(System.nanoTime() < until, "the game finishes its work on the new land at " + land);
+                if (!source.pollTask()) {
+                    LockSupport.parkNanos(100_000L);
+                }
+            }
+        } catch (RuntimeException | Error failed) {
+            source.removeRegionTicket(TEST_TICKET, land, 0, land);
+            throw failed;
+        }
+        return spots;
+    }
+
+    /** Whether the game neither holds a chunk nor is unloading it: it has handed it over to be written. */
+    private static boolean notHeld(ServerLevel level, ChunkPos pos) {
+        return level.getChunkSource().chunkMap.getVisibleChunkIfPresent(pos.toLong()) == null && !Restore.beingUnloaded(level, pos);
+    }
+
+    /** {@link #unvisitedChunk(ServerLevel)} in another region than a given chunk, so that the land made around each stays apart. */
+    private static ChunkPos unvisitedChunk(ServerLevel level, ChunkPos other) {
+        for (int tries = 0; tries < 100; tries++) {
+            ChunkPos found = unvisitedChunk(level);
+            if (found.getRegionX() != other.getRegionX() || found.getRegionZ() != other.getRegionZ()) {
+                return found;
+            }
+        }
+        throw failure("found no second region of the test world without a region file");
     }
 
     /**
@@ -1698,9 +1938,10 @@ public final class TreeYearGameTests {
     /**
      * Runs a later part of a test once a condition holds, looking once a
      * tick. If the condition does not come to hold in time, or the part
-     * fails, a running sweep is stopped, so that no later test finds one,
-     * and the test fails. In time means within {@code ticksLeft} ticks,
-     * or within {@link #PATIENCE_NANOS} if that is longer.
+     * fails, what the test leaves behind is put right
+     * ({@link #cleanUpAfterFailure}), so that no later test finds it, and
+     * the test fails. In time means within {@code ticksLeft} ticks, or
+     * within {@link #PATIENCE_NANOS} if that is longer.
      */
     private static void awaitThen(GameTestHelper helper, int ticksLeft, String what, BooleanSupplier condition, Runnable part) {
         awaitThen(helper, ticksLeft, System.nanoTime() + PATIENCE_NANOS, what, condition, part);
@@ -1718,10 +1959,34 @@ public final class TreeYearGameTests {
                     awaitThen(helper, ticksLeft - 1, patientUntil, what, condition, part);
                 }
             } catch (RuntimeException | Error failed) {
-                Restore.stop();
+                cleanUpAfterFailure(helper);
                 throw failed;
             }
         });
+    }
+
+    /** Runs a later part of a test after a number of ticks, cleaning up as {@link #awaitThen} does if it fails. */
+    private static void afterTicks(GameTestHelper helper, int ticks, Runnable part) {
+        helper.runAfterDelay(ticks, () -> {
+            try {
+                part.run();
+            } catch (RuntimeException | Error failed) {
+                cleanUpAfterFailure(helper);
+                throw failed;
+            }
+        });
+    }
+
+    /**
+     * What a failed restore test leaves behind is put right, so that no
+     * later test finds it: a running sweep is stopped, and saving is
+     * switched back on in the test's world
+     * ({@link #theSweepWaitsForLandTheGameIsUnloading} switches it off for a
+     * while).
+     */
+    private static void cleanUpAfterFailure(GameTestHelper helper) {
+        Restore.stop();
+        helper.getLevel().noSave = false;
     }
 
     /** The leaf calendar knows when leaves are falling, which is when leaves drift down in a player's game. */

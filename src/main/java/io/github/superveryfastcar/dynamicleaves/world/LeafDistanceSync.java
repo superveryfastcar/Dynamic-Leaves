@@ -16,7 +16,10 @@ import net.minecraft.world.level.block.Block;
  * from that distance ({@code LeafLook}), and the server's walker swaps the
  * real blocks by it ({@link LeafWalker}). With an old distance in a
  * player's game the two could disagree by a stage: a leaf drawn bare that
- * the server still keeps as a leaf block, or the other way round.</p>
+ * the server still keeps as a leaf block, or the other way round. So the
+ * walker is told as well: if the new distance asks for the other block of
+ * the pair, the walker swaps it in the next tick, not at the next step of
+ * the leaf calendar.</p>
  *
  * <h2>Thread rule</h2>
  * Only acts on the server's main thread; Dynamic Trees also works out
@@ -37,9 +40,13 @@ public final class LeafDistanceSync {
 
     /**
      * Dynamic Trees has just written a new distance into a leaf block: tells
-     * the players who see that chunk. The game gathers the changes per
-     * section and sends them once per tick, and drops them if nobody sees
-     * the chunk.
+     * the players who see that chunk, and the walker. The game gathers the
+     * changes per section and sends them once per tick, and drops them if
+     * nobody sees the chunk. The walker looks at the block's chunk in the
+     * next tick if the block is now the wrong one of its pair
+     * ({@link LeafWalker#noticed}). While every leaf is out that is
+     * answered without a look at the block's biome, which the rest of the
+     * year costs one.
      *
      * <p>Left alone: world generation; any world that is not a running
      * server's own; any thread but the server's; leaf kinds without a bare
@@ -61,6 +68,7 @@ public final class LeafDistanceSync {
             return;
         }
         server.getChunkSource().blockChanged(pos);
+        LeafWalker.noticed(server, pos, server.getBlockState(pos));
         passedOn++;
     }
 
