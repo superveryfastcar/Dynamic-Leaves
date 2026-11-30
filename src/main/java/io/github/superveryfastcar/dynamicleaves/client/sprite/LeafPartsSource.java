@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.atlas.SpriteResourceLoader;
@@ -46,6 +47,12 @@ import net.neoforged.neoforge.client.event.RegisterSpriteSourceTypesEvent;
  * <p>The thinned pictures are handed to the game as
  * {@link CoverageKeepingContents}, so that their smaller copies for far
  * away keep their few leaves and do not fade to nothing.</p>
+ *
+ * <p>All pictures of one texture thin in the same order, and putting the
+ * texture's pixels in that order is the costly part of making them. So
+ * the pictures of a texture share what they are made from
+ * ({@link Texture}): the first one that needs the order works it out, and
+ * the others take it from there.</p>
  *
  * <h2>How to list a texture</h2>
  * In a file {@code assets/minecraft/atlases/blocks.json} (of this mod, of
@@ -158,17 +165,17 @@ public record LeafPartsSource(List<Leaves> leaves, PictureShares pictures) imple
                 DynamicLeaves.LOGGER.debug("Dynamic Leaves: no texture {} to make leaf pictures from", file);
                 continue;
             }
-            // All pictures made from this texture read the same opened file.
-            LazyLoadedImage image = new LazyLoadedImage(file, resource.get(), PARTS_PER_TEXTURE);
+            // All pictures made from this texture read the same opened file and share its fall orders.
+            Texture shared = new Texture(texture, new LazyLoadedImage(file, resource.get(), 1), pictures);
             for (int number = 0; number < LeafPicture.COUNT; number++) {
                 LeafPicture which = LeafPicture.byNumber(number);
                 if (which.suffix() != null) {
                     ResourceLocation name = leafName(texture, which);
-                    output.add(name, new Part(texture, image, name, which, false, pictures));
+                    output.add(name, new Part(shared, name, which, false));
                 }
                 ResourceLocation card = cardName(texture, which);
                 if (card != null) {
-                    output.add(card, new Part(texture, image, card, which, true, pictures));
+                    output.add(card, new Part(shared, card, which, true));
                 }
             }
             MADE.add(texture);
@@ -181,41 +188,158 @@ public record LeafPartsSource(List<Leaves> leaves, PictureShares pictures) imple
     }
 
     /**
+     * What all pictures made from one leaf texture share, each worked out
+     * once, by the first picture that needs it: the texture's pixels, the
+     * order in which the leaves of its leaf pictures fall, and its full
+     * card with the order of the card pictures. The game makes the
+     * pictures on several threads at once; a picture that needs something
+     * another one is working out waits for it, since it would only work
+     * out the same.
+     *
+     * <p>Each picture lets go when it is done or not wanted
+     * ({@link #release}); the last one closes the texture's file and lets
+     * go of the arrays, so that nothing is kept for the many textures of a
+     * large resource pack once the block atlas is put together.</p>
+     */
+    private static final class Texture {
+
+        private final ResourceLocation id;
+        private final LazyLoadedImage image;
+        private final PictureShares shares;
+        /** The same outline and the same thinning every time for one texture, different ones per texture. */
+        private final long seed;
+        private final AtomicInteger partsLeft = new AtomicInteger(PARTS_PER_TEXTURE);
+
+        private boolean read;
+        private int size;
+        @Nullable
+        private int[] pixels;
+        @Nullable
+        private float[] fall;
+        @Nullable
+        private float[] leafOrder;
+        @Nullable
+        private int[] card;
+        @Nullable
+        private float[] cardOrder;
+
+        /**
+         * @param id     the leaf texture
+         * @param image  its file, opened on first use and closed by the last {@link #release}
+         * @param shares the numbers the pictures are made by
+         */
+        Texture(ResourceLocation id, LazyLoadedImage image, PictureShares shares) {
+            this.id = id;
+            this.image = image;
+            this.shares = shares;
+            this.seed = id.toString().hashCode();
+        }
+
+        /** The texture's pixels, row after row, or null if it is not square (an animated texture, say). */
+        @Nullable
+        synchronized int[] pixels() throws IOException {
+            if (!read) {
+                NativeImage source = image.get();
+                int width = source.getWidth();
+                if (source.getHeight() == width) {
+                    int[] values = new int[width * width];
+                    for (int y = 0; y < width; y++) {
+                        for (int x = 0; x < width; x++) {
+                            values[y * width + x] = source.getPixelRGBA(x, y);
+                        }
+                    }
+                    pixels = values;
+                    size = width;
+                }
+                read = true;
+            }
+            return pixels;
+        }
+
+        /** The texture's width and height; only once {@link #pixels} gave pixels. */
+        synchronized int size() {
+            return size;
+        }
+
+        /** The order in which the texture's own leaves fall ({@link LeafPictures#fallOrder}); only once {@link #pixels} gave pixels. */
+        private synchronized float[] fall() throws IOException {
+            if (fall == null) {
+                fall = LeafPictures.fallOrder(pixels(), size, seed);
+            }
+            return fall;
+        }
+
+        /** The order of the leaf pictures ({@link LeafPictures#leafOrder}); only once {@link #pixels} gave pixels. */
+        synchronized float[] leafOrder() throws IOException {
+            if (leafOrder == null) {
+                leafOrder = LeafPictures.edgeOrder(fall(), size, shares.edge(), shares.heart());
+            }
+            return leafOrder;
+        }
+
+        /** The full card ({@link CardPicture#make}); only once {@link #pixels} gave pixels. Not to be changed. */
+        synchronized int[] card() throws IOException {
+            if (card == null) {
+                card = CardPicture.make(pixels(), size, seed);
+            }
+            return card;
+        }
+
+        /** The order of the card pictures ({@link LeafPictures#cardOrder}); only once {@link #pixels} gave pixels. */
+        synchronized float[] cardOrder() throws IOException {
+            if (cardOrder == null) {
+                cardOrder = LeafPictures.cardOrder(card(), fall(), size, shares);
+            }
+            return cardOrder;
+        }
+
+        /** One picture is done with the texture, or will not be made. The last one closes the file and lets go of everything. */
+        void release() {
+            if (partsLeft.decrementAndGet() == 0) {
+                image.release();
+                synchronized (this) {
+                    pixels = null;
+                    fall = null;
+                    leafOrder = null;
+                    card = null;
+                    cardOrder = null;
+                }
+            }
+        }
+    }
+
+    /**
      * Makes one picture when the game asks for it.
      *
-     * @param texture the leaf texture the picture is made from
-     * @param image   that texture's file, opened on first use
+     * @param texture what the pictures of its leaf texture share
      * @param name    the picture's name
      * @param which   which of the leaf pictures of the year
      * @param card    true for the round card picture, false for the leaf picture
-     * @param shares  the numbers the pictures are made by
      */
-    private record Part(ResourceLocation texture, LazyLoadedImage image, ResourceLocation name,
-                        LeafPicture which, boolean card, PictureShares shares) implements SpriteSupplier {
+    private record Part(Texture texture, ResourceLocation name, LeafPicture which, boolean card) implements SpriteSupplier {
 
         @Override
         @Nullable
         public SpriteContents apply(SpriteResourceLoader loader) {
             try {
-                NativeImage source = image.get();
-                int size = source.getWidth();
-                if (source.getHeight() != size) {
+                int[] pixels = texture.pixels();
+                if (pixels == null) {
                     // One warning per texture is enough: the full card is always among the parts.
                     if (card && which == LeafPicture.FULL) {
                         DynamicLeaves.LOGGER.warn("Dynamic Leaves: {} is animated or not square, its leaves get no cards "
-                                + "and no pictures of their own for autumn and spring", texture);
+                                + "and no pictures of their own for autumn and spring", texture.id);
                     }
                     return null;
                 }
-                int[] pixels = new int[size * size];
-                for (int y = 0; y < size; y++) {
-                    for (int x = 0; x < size; x++) {
-                        pixels[y * size + x] = source.getPixelRGBA(x, y);
-                    }
+                int size = texture.size();
+                int[] made;
+                if (!card) {
+                    made = LeafPictures.leaf(which, pixels, texture.leafOrder(), texture.shares);
+                } else if (which == LeafPicture.FULL) {
+                    made = texture.card().clone();
+                } else {
+                    made = LeafPictures.card(which, texture.card(), texture.cardOrder(), texture.shares);
                 }
-                // The same outline and the same thinning every time for one texture, different ones per texture.
-                long seed = texture.toString().hashCode();
-                int[] made = card ? LeafPictures.card(which, pixels, size, seed, shares) : LeafPictures.leaf(which, pixels, size, seed, shares);
                 int madeSize = card ? 2 * size : size;
                 NativeImage picture = new NativeImage(madeSize, madeSize, false);
                 for (int y = 0; y < madeSize; y++) {
@@ -229,16 +353,16 @@ public record LeafPartsSource(List<Leaves> leaves, PictureShares pictures) imple
                 // Few scattered leaves: the smaller copies for far away must keep them.
                 return new CoverageKeepingContents(name, picture);
             } catch (IOException | RuntimeException e) {
-                DynamicLeaves.LOGGER.error("Dynamic Leaves: could not make the leaf picture {} from {}", name, texture, e);
+                DynamicLeaves.LOGGER.error("Dynamic Leaves: could not make the leaf picture {} from {}", name, texture.id, e);
                 return null;
             } finally {
-                image.release();
+                texture.release();
             }
         }
 
         @Override
         public void discard() {
-            image.release();
+            texture.release();
         }
     }
 }

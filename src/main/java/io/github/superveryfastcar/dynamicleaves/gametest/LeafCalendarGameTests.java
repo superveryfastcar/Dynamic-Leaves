@@ -20,6 +20,7 @@ import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPictures;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafThinning;
 import io.github.superveryfastcar.dynamicleaves.shape.MiniBranch;
 import io.github.superveryfastcar.dynamicleaves.shape.PictureShares;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
@@ -31,10 +32,12 @@ import io.github.superveryfastcar.dynamicleaves.util.PosHash;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -871,15 +874,7 @@ public final class LeafCalendarGameTests {
     public static void picturesThinStepByStep(GameTestHelper helper) {
         PictureShares shares = PictureShares.DEFAULT;
         for (int size : new int[] {16, 32}) {
-            // A made-up leaf texture: about two thirds of its pixels are leaf, in a fixed scatter, in mid greys.
-            int[] texture = new int[size * size];
-            for (int y = 0; y < size; y++) {
-                for (int x = 0; x < size; x++) {
-                    boolean leaf = PosHash.unit(PosHash.hash(7L, x, y)) < 0.66F;
-                    int grey = 90 + (x * 7 + y * 3) % 80;
-                    texture[y * size + x] = leaf ? 0xFF000000 | grey << 16 | grey + 20 << 8 | grey : 0x00FFFFFF;
-                }
-            }
+            int[] texture = madeUpTexture(size);
             float full = LeafPictures.coverage(texture);
             int[][] pictures = new int[LeafPicture.COUNT][];
             float[] coverage = new float[LeafPicture.COUNT];
@@ -993,5 +988,94 @@ public final class LeafCalendarGameTests {
                 "numbers left out of an atlas file keep the mod's own values: " + read);
         check(PictureShares.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow().equals(shares), "an empty entry is the mod's own values");
         helper.succeed();
+    }
+
+    /**
+     * Since 0.8.1 the leaf pictures are made faster, and they must be the
+     * same as before to the last pixel. The sort that puts the pixels in
+     * their order sorts plain whole numbers now
+     * ({@link LeafThinning#inOrder}); here it is held against the sort it
+     * replaced, on numbers with many ties, minus zero, negative numbers
+     * and infinities. And the order of a texture is worked out once for
+     * all its pictures now; here every picture and card made from such a
+     * shared order is held against the one made on its own.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_calendar")
+    public static void picturesAreTheSameMadeFaster(GameTestHelper helper) {
+        Random random = new Random(5L);
+        float[] odd = {0.0F, -0.0F, 1.0F, -1.0F, 0.5F, -0.5F, Float.MIN_VALUE, -Float.MIN_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE,
+                Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY};
+        for (int round = 0; round < 300; round++) {
+            int length = 1 + random.nextInt(400);
+            float[] values = new float[length];
+            for (int i = 0; i < length; i++) {
+                // Mostly a handful of values, so that there are many ties; now and then an odd one or any at all.
+                int kind = random.nextInt(10);
+                values[i] = kind < 6 ? random.nextInt(5) / 4.0F - 0.5F : kind < 8 ? odd[random.nextInt(odd.length)] : random.nextFloat() * 2.0F - 1.0F;
+            }
+            // Some of the places, in a scrambled order, as the callers may hand them.
+            int[] places = new int[length];
+            for (int i = 0; i < length; i++) {
+                places[i] = i;
+            }
+            for (int i = length - 1; i > 0; i--) {
+                int j = random.nextInt(i + 1);
+                int kept = places[i];
+                places[i] = places[j];
+                places[j] = kept;
+            }
+            int count = random.nextInt(length + 1);
+            Integer[] boxed = new Integer[count];
+            for (int i = 0; i < count; i++) {
+                boxed[i] = places[i];
+            }
+            // The sort it replaced: by the number, then by the place.
+            Arrays.sort(boxed, (a, b) -> {
+                int byValue = Float.compare(values[a], values[b]);
+                return byValue != 0 ? byValue : Integer.compare(a, b);
+            });
+            int[] sorted = LeafThinning.inOrder(values, places, count);
+            check(sorted.length == count, "round " + round + ": as many places come out as go in");
+            for (int i = 0; i < count; i++) {
+                check(sorted[i] == boxed[i], "round " + round + ": place " + i + " of " + count + " is " + sorted[i] + " (" + values[sorted[i]]
+                        + "), the old sort puts " + boxed[i] + " (" + values[boxed[i]] + ") there");
+            }
+        }
+
+        // The pictures from an order shared by all of them.
+        PictureShares wild = new PictureShares(0.9F, 0.2F, -1.0F, 0.1F, 9.0F, 0.6F, Float.NaN, 7.0F, 0.0F);
+        for (PictureShares shares : List.of(PictureShares.DEFAULT, wild)) {
+            for (int size : new int[] {16, 32}) {
+                int[] texture = madeUpTexture(size);
+                int[] kept = texture.clone();
+                for (long seed : new long[] {11L, -4L}) {
+                    float[] leafOrder = LeafPictures.leafOrder(texture, size, seed, shares);
+                    int[] card = CardPicture.make(texture, size, seed);
+                    float[] cardOrder = LeafPictures.cardOrder(card, LeafPictures.fallOrder(texture, size, seed), size, shares);
+                    for (int number = 0; number < LeafPicture.COUNT; number++) {
+                        LeafPicture which = LeafPicture.byNumber(number);
+                        check(Arrays.equals(LeafPictures.leaf(which, texture, leafOrder, shares), LeafPictures.leaf(which, texture, size, seed, shares)),
+                                which + " from the shared order is the picture made on its own, " + size + " pixels, seed " + seed);
+                        check(Arrays.equals(LeafPictures.card(which, card, cardOrder, shares), LeafPictures.card(which, texture, size, seed, shares)),
+                                "and so is its card, " + size + " pixels, seed " + seed);
+                    }
+                }
+                check(Arrays.equals(texture, kept), "making the pictures leaves the texture as it was");
+            }
+        }
+        helper.succeed();
+    }
+
+    /** A made-up leaf texture: about two thirds of its pixels are leaf, in a fixed scatter, in mid greys. */
+    private static int[] madeUpTexture(int size) {
+        int[] texture = new int[size * size];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                boolean leaf = PosHash.unit(PosHash.hash(7L, x, y)) < 0.66F;
+                int grey = 90 + (x * 7 + y * 3) % 80;
+                texture[y * size + x] = leaf ? 0xFF000000 | grey << 16 | grey + 20 << 8 | grey : 0x00FFFFFF;
+            }
+        }
+        return texture;
     }
 }

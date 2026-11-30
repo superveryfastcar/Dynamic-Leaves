@@ -25,6 +25,110 @@ Nothing changes for players except one answer of a command.
   setting as it was when the game started, not by a change made on the
   screen since ("Game needs to be restarted").
 
+## 0.8.1
+
+Fixes from the code review of 2026-11-29, with those that were left for
+a closer look (and checked again in a second review). Nothing changes in
+the settings or in how the trees look.
+
+- **Players' games know every leaf's distance from its branch.** In
+  autumn and spring a player's game draws each leaf spot's stage by how
+  far the leaf is from its branch, and the server swaps the real blocks
+  by the same number. Dynamic Trees works that number out anew whenever
+  a crown changes (a tree grows, a branch is cut), but writes it without
+  telling the players, because to Dynamic Trees a leaf looks the same at
+  any distance. So a player's game could keep an old number for months
+  and, when autumn came, draw a leaf as bare that the server still keeps
+  as a leaf block, or as leafy where the server has made it bare (and
+  the same in spring). Dynamic Leaves now passes every new number on to
+  the players who see the leaf, for every kind of leaves that goes bare,
+  and to the server's walker: if the new number asks for the other block
+  of the pair, the walker swaps it in the next tick, so the server agrees
+  with what the players see at once instead of at the next step of the
+  leaf calendar. This is the mod's first patch into Dynamic Trees (a mixin, after the
+  write in `DynamicLeavesBlock.updateHydro`). If a later Dynamic Trees
+  changes that code, the patch is left out, the log says so once at the
+  start, and a few leaves may be drawn a stage off, as before.
+- **`/dynamicleaves restore` no longer misses a chunk the game is
+  unloading.** Such a chunk is no longer among the chunks the game holds,
+  and the game may not have written its newest form yet, so the sweep
+  could read an older copy from disk. If that copy had no bare blocks the
+  chunk was passed over, and its bare blocks stayed when the mod was
+  taken out. The sweep now waits until the game has written it (at most
+  a minute, as for every chunk).
+- **`/dynamicleaves restore` also sweeps land that no region file names
+  yet.** Land the game made after the last save, and could not write
+  when the sweep began because its own work on that land was not done,
+  was in no region file and was never looked at. Once a world's region
+  files are done, the sweep now looks at the chunks they did not name,
+  and says so ("the region files are done, last the chunks they did not
+  name"): every finished chunk the game holds, every finished chunk it
+  is unloading at that moment, and every chunk it unloaded while the
+  sweep went through the region files. A chunk the region files named is
+  not looked at twice, and the last pass keeps to the chunks per tick
+  the command was given.
+- A region file shorter than its table of contents, which the game can
+  leave behind, is passed over quietly. It put a warning with the whole
+  error into the log.
+- The mod opens two parts of the game's chunk map for reading (an access
+  transformer): the chunks the game is unloading, and the list of chunks
+  it holds.
+- **The leaf model works each leaf block out once per section.** A leaf
+  block's look depends on how many leaves its six neighbors have, so
+  while a chunk section was built every leaf block's stage was worked out
+  up to seven times, each time with the costly delay of its column. The
+  stage of each leaf block of the section, and the delay of each column,
+  are now remembered while the section is built. The server's walker
+  works the delay of a column out once per chunk too.
+- **Noticed leaf blocks keep to the walker's limits.** A chunk in which a
+  bare block noticed a new leaf block was looked at with no time limit,
+  outside the count of chunks per tick, and from its bottom again in
+  every tick. It now counts like every other chunk, stops when the
+  tick's time is up, starts at the section where the leaf block was
+  noticed, and goes on where it stopped.
+- **The walker's round starts faster with many players.** Putting the
+  chunks in reach in order, nearest to a player first, worked every
+  chunk's distance out anew in each comparison: tens of milliseconds in
+  one tick, four times a day, on a server with 30 players. Each distance
+  is now worked out once.
+- **Faster resource loading with large leaf pictures.** The pixels of a
+  leaf texture were sorted seven times per texture, as boxed numbers. The
+  order is now worked out once per texture and shared by all its
+  pictures, and plain numbers are sorted. The pictures are the same to
+  the last pixel; this only matters for packs with large textures.
+- **`/dynamicleaves restore` no longer freezes a big world.** It began
+  with a save that wrote every chunk at once on the server's thread,
+  then loaded the chunks one by one, waiting for each. Now the worlds
+  hand their changed chunks to the game's chunk worker as at one of the
+  game's own saves, the sweep waits for that without holding up the
+  server, the chunk worker reads each chunk's data off the server's
+  thread, and only the finished chunks whose data names a bare block are
+  loaded, held with a ticket of their own until they are swept. Nothing
+  in a tick waits for the disk. A chunk that does not come within a
+  minute is left as it is and counted in the last message.
+- A comment said that a player without Dynamic Leaves could join a world
+  that has it. They cannot: the bare blocks are blocks of the mod.
+- 12 new game tests (85 in all): the leaf model's memories against
+  stages worked out afresh, in any order; the walker's order of chunks
+  against a plain sort; noticed leaf blocks within the limits; the new
+  picture sort against the old one; how the sweep knows a chunk with
+  bare blocks by its data; a whole sweep over a chunk nobody holds, from
+  disk and back, without making new land; every new distance of an oak
+  leaf block passed on to the players, and none for an unchanged
+  distance, during world generation or for a bare block; a new distance
+  that asks for the bare block swapped in by the walker in the next
+  tick; the last pass of the restore sweeping land that is made while
+  the sweep goes through the region files, both land the game still
+  holds and land it unloaded meanwhile; the sweep waiting for land the
+  game is unloading when the last pass begins, and sweeping it once it
+  is written; the sweep giving up on land that does not come within a
+  minute (counted in ticks), saying so, and going on; and stopping a
+  sweep letting go of a chunk it is loading. Region files cut short or
+  empty name no chunk, and the test counts the log lines to show it
+  happens quietly.
+- The self test now holds that the player's game has every leaf's
+  distance as the server has it (it allowed one in fifty to differ).
+
 ## 0.8.0
 
 Every place goes through its own year, and what was left of features
