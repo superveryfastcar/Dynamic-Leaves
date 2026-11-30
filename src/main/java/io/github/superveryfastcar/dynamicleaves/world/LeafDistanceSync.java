@@ -8,7 +8,7 @@ import net.minecraft.world.level.block.Block;
 
 /**
  * Passes every new distance of a shedding leaf block on to the players who
- * see it (since 0.8.2). Called by the patch into Dynamic Trees
+ * see it (since 0.8.1). Called by the patch into Dynamic Trees
  * ({@code mixin.DynamicLeavesBlockMixin}) right after Dynamic Trees has
  * written the distance, which it does without telling the players.
  *
