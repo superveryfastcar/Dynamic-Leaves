@@ -703,8 +703,9 @@ public final class LeafWalker {
         if (!bare && !leaves) {
             return -1;
         }
-        // The list of biomes may name a biome that has left the section,
-        // never the other way round: "none of them" is certain.
+        // The list of biomes may name more than the section holds (a biome
+        // that has left it, or in new land the plains every section starts
+        // with), never less: "none of them" is certain.
         PalettedContainerRO<Holder<Biome>> biomes = section.getBiomes();
         if (!biomes.maybeHas(notLeafy)) {
             // Every place here is in full leaf or has no winter: leaves stay, bare blocks have no business.

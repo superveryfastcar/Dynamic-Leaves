@@ -34,10 +34,19 @@ import java.util.List;
  *       local winter at all (a beach, a stony shore), it is that long
  *       around the coldest moment, where the local autumn hands over to the
  *       local spring. A spell reaches at most half way into the stretch on
- *       either side of it.</li>
+ *       either side of it; where that stretch is shorter than a unit of
+ *       time (so it rounds to nothing), half way into the next one beyond
+ *       it, so that even a winter between an autumn and a spring that all
+ *       round to nothing is bare for those days.</li>
  *   <li><b>Winter all year</b> (a snowy biome): bare all year.
  *       <b>Summer all year</b>, or no winter and no cold moment: in full
  *       leaf all year.</li>
+ *   <li><b>A year that rounds to one season.</b> Where every stretch but
+ *       one is shorter than a unit of time, so that they all begin at the
+ *       same unit, the year is the longest stretch's: bare all year if it
+ *       is winter, else in full leaf. Seasons makes no such year from the
+ *       climates of the unmodded biomes; a data pack's biome whose warmest
+ *       day lies on the winter line might.</li>
  * </ul>
  * In between the windows the place is in full leaf. Two windows that would
  * overlap (a place with only a short warm stretch between two bare spells)
@@ -124,7 +133,7 @@ public final class LeafYear {
             return whole(year, LeafMoment.Phase.FULL);
         }
         if (n == 1) {
-            return whole(year, stretches.get(0).season() == Season.WINTER ? LeafMoment.Phase.BARE : LeafMoment.Phase.FULL);
+            return whole(year, phaseOf(stretches.get(0).season()));
         }
 
         // Where each stretch begins, in units. The lengths are taken from
@@ -135,8 +144,15 @@ public final class LeafYear {
             from[k] = Math.floorMod(unitsAt(stretches.get(k).start(), rules, dayUnits), year);
         }
         long[] length = new long[n];
+        long covered = 0;
         for (int k = 0; k < n; k++) {
             length[k] = Math.floorMod(from[(k + 1) % n] - from[k], year);
+            covered += length[k];
+        }
+        if (covered == 0) {
+            // Every stretch begins at the same unit: all but one are
+            // shorter than a unit, and that one is the whole year.
+            return whole(year, phaseOf(longestSeason(stretches)));
         }
 
         // The bare spells, as {start, end} on a line that runs on past the
@@ -154,21 +170,27 @@ public final class LeafYear {
                     // A short winter: the spell grows to its full length,
                     // as much before the winter's middle as after it.
                     long missing = minBare - length[k];
-                    start -= Math.min(missing / 2, length[before] / 2);
-                    end += Math.min(missing - missing / 2, length[after] / 2);
+                    start -= Math.min(missing / 2, room(length, before, -1) / 2);
+                    end += Math.min(missing - missing / 2, room(length, after, 1) / 2);
                 }
                 spells.add(new long[] {start, end});
             } else if (season == Season.AUTUMN && stretches.get(after).season() == Season.SPRING) {
                 // No winter: the coldest moment is where autumn hands over to spring.
                 long coldest = from[k] + length[k];
-                spells.add(new long[] {coldest - Math.min(minBare / 2, length[k] / 2),
-                        coldest + Math.min(minBare - minBare / 2, length[after] / 2)});
+                spells.add(new long[] {coldest - Math.min(minBare / 2, room(length, k, -1) / 2),
+                        coldest + Math.min(minBare - minBare / 2, room(length, after, 1) / 2)});
             }
         }
         if (spells.isEmpty()) {
             return whole(year, LeafMoment.Phase.FULL);
         }
         List<long[]> merged = merge(spells, year);
+        if (merged.isEmpty()) {
+            // Not to be reached: some stretch has a length (covered > 0), so
+            // every spell has room on both sides. Kept as a guard, so that a
+            // leaf year always has parts.
+            return whole(year, phaseOf(longestSeason(stretches)));
+        }
         if (merged.size() == 1 && merged.get(0)[1] >= year) {
             return whole(year, LeafMoment.Phase.BARE);
         }
@@ -208,6 +230,44 @@ public final class LeafYear {
     /** A year that is one part from end to end. */
     private static LeafYear whole(long year, LeafMoment.Phase phase) {
         return new LeafYear(year, new long[] {0}, new long[] {year}, new LeafMoment.Phase[] {phase});
+    }
+
+    /** What a place shows all year when all its year is one season: bare in winter, else in full leaf. */
+    private static LeafMoment.Phase phaseOf(Season season) {
+        return season == Season.WINTER ? LeafMoment.Phase.BARE : LeafMoment.Phase.FULL;
+    }
+
+    /**
+     * The room a bare spell has on one side of it: the length of the
+     * stretch next to it on that side (the spell may take half of it), or,
+     * where that rounds to nothing, of the nearest one beyond it that does
+     * not.
+     *
+     * @param length    the lengths of the stretches in units, in order
+     * @param k         the stretch next to the spell on that side
+     * @param direction -1 to look back through the year, 1 to look on
+     * @return 0 only if every stretch rounds to nothing
+     */
+    private static long room(long[] length, int k, int direction) {
+        int n = length.length;
+        for (int i = 0; i < n; i++) {
+            long one = length[Math.floorMod(k + i * direction, n)];
+            if (one > 0) {
+                return one;
+            }
+        }
+        return 0;
+    }
+
+    /** The season of the longest stretch of a year, by Seasons' own lengths (the first of equally long ones). */
+    private static Season longestSeason(List<PlaceYear.Stretch> stretches) {
+        PlaceYear.Stretch longest = stretches.get(0);
+        for (PlaceYear.Stretch stretch : stretches) {
+            if (stretch.length() > longest.length()) {
+                longest = stretch;
+            }
+        }
+        return longest.season();
     }
 
     /**

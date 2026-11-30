@@ -180,7 +180,7 @@ public final class LeafCalendarGameTests {
                 boolean inReturn = step < returnEnd;
                 boolean inFall = step >= fallStart && step < winterStart;
                 check(clock.allFull() == (step >= returnEnd && step < fallStart), "all in full leaf exactly between the two windows: " + when);
-                check(clock.allBare() == (step >= winterStart), "all bare exactly in winter: " + when);
+                check(clock.calendarMoment().bare() == (step >= winterStart), "all bare exactly in winter: " + when);
                 if (previous != null) {
                     boolean quiet = !inReturn && !inFall && step != returnEnd && step != fallStart && step != winterStart;
                     check(clock.looksDifferentFrom(previous) == !quiet, "a step changes the look exactly in and at the ends of the windows: " + when);
@@ -381,7 +381,7 @@ public final class LeafCalendarGameTests {
                 SeasonSettings off = settings.withEnabled(false);
                 for (long step = 0; step < year; step += Math.max(1, year / 97)) {
                     LeafClock clock = LeafClock.of(off, rules, step);
-                    check(clock.allFull() && !clock.allBare() && Spot.number(3).at(clock, OAK) == LeafStage.FULL
+                    check(clock.allFull() && !clock.calendarMoment().bare() && Spot.number(3).at(clock, OAK) == LeafStage.FULL
                             && !clock.looksDifferentFrom(null), "switched off, every spot is in full leaf all year");
                 }
             }

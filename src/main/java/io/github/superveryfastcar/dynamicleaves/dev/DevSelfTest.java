@@ -19,6 +19,7 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYear;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
@@ -33,6 +34,8 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import javax.annotation.Nullable;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.GraphicsStatus;
@@ -46,6 +49,8 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.resources.ResourceKey;
@@ -53,6 +58,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.WorldDataConfiguration;
@@ -623,6 +629,24 @@ public final class DevSelfTest {
     }
 
     /**
+     * The leaf year the server's leaf walker has for every biome, by the
+     * biome's name ("none" where it has none). Asked on the server thread;
+     * the caller waits for the answer.
+     */
+    private static Map<String, String> serverYears(IntegratedServer server) {
+        return server.submit(() -> {
+            ServerLevel level = server.overworld();
+            LeafClock clock = LeafWalker.of(level).clock();
+            Map<String, String> years = new TreeMap<>();
+            for (Map.Entry<ResourceKey<Biome>, Biome> entry : level.registryAccess().registryOrThrow(Registries.BIOME).entrySet()) {
+                LeafYear year = clock.years().of(entry.getValue());
+                years.put(entry.getKey().location().toString(), year == null ? "none" : year.toString());
+            }
+            return years;
+        }).join();
+    }
+
+    /**
      * Holds what the player's game has at some spots against what the
      * server has there. Asked on the server thread; the caller waits for
      * the answer.
@@ -823,6 +847,153 @@ public final class DevSelfTest {
         return shown / (float) (image.getWidth() * image.getHeight());
     }
 
+    /** The summer look in which {@link #timeQuietSections} times the big oak: the mod's own shape. */
+    private static final String QUIET_TIMED_IN = "mixed";
+
+    /** How often {@link #timeQuietSections} times the big oak's recipes each way, and how many rounds each time. */
+    private static final int TIMING_GOES = 30;
+    private static final int TIMING_ROUNDS = 10;
+
+    /**
+     * Times the big oak's recipes in the summer of plains the way the
+     * chunk builder meets them. Snowy places are bare all year, so the
+     * leaf calendar as a whole is not in full leaf even now
+     * ({@link LeafClock#allFull}), and the leaf model skips its work per
+     * chunk section instead (quiet sections, see {@link LeafLook}). Timed
+     * three ways: without a leaf calendar (as before 0.8.0), with quiet
+     * sections, and worked out block by block. Blocks and biomes are read
+     * from the player's world, the biomes as the leaf model reads them.
+     *
+     * <p>The spots are asked for section by section, as the chunk builder
+     * asks for them. Before each round the leaf model gets a new clock of
+     * the same moment and a question about a spot elsewhere, so that it
+     * remembers nothing of the oak, as for sections it builds afresh; only
+     * the rounds are timed. The three ways take turns, one go each, so
+     * that the chunk builder's work in the background, which comes and
+     * goes, weighs on all three alike; of {@value #TIMING_GOES} goes the
+     * fastest of each way stands, because whatever else the machine was
+     * doing can only have made a go slower.</p>
+     *
+     * <p>Checked: every recipe with quiet sections is the one worked out
+     * block by block and the one without a leaf calendar, the oak's
+     * sections are found quiet, and they are found quiet in every timed
+     * round too, so the times with quiet sections are those of the
+     * shortcut. The times themselves are only written to the log: which
+     * way is faster is what they measure, and a busy machine must not make
+     * the self test fail.</p>
+     */
+    private static void timeQuietSections(String name, ClientLevel level, LeafClock clock, List<BlockPos> oakSpots,
+                                          List<BlockState> oakStates) {
+        Integer[] order = new Integer[oakSpots.size()];
+        for (int i = 0; i < order.length; i++) {
+            order[i] = i;
+        }
+        Arrays.sort(order, Comparator.comparingLong((Integer i) -> SectionPos.asLong(oakSpots.get(i)))
+                .thenComparingLong(i -> oakSpots.get(i).asLong()));
+        BlockPos[] spots = new BlockPos[order.length];
+        BlockState[] states = new BlockState[order.length];
+        for (int i = 0; i < order.length; i++) {
+            spots[i] = oakSpots.get(order[i]);
+            states[i] = oakStates.get(order[i]);
+        }
+        if (spots.length == 0) {
+            expect(name + ": the big oak has leaf blocks to time", false);
+            return;
+        }
+        LeafLook look = LeafLook.forThread();
+        long[] before = look.quietCounters();
+        LeafClock fresh = LeafClock.of(clock.years(), clock.step());
+        int[] withQuiet = new int[spots.length];
+        for (int i = 0; i < spots.length; i++) {
+            withQuiet[i] = look.recipe(ShapeSettings.DEFAULT, fresh, level, level, spots[i], states[i]);
+        }
+        long[] after = look.quietCounters();
+        int asWithout = 0;
+        int asBlockByBlock = 0;
+        LeafClock again = LeafClock.of(clock.years(), clock.step());
+        LeafLook.useQuietSections(false);
+        try {
+            for (int i = 0; i < spots.length; i++) {
+                asWithout += withQuiet[i] == look.recipe(ShapeSettings.DEFAULT, null, null, level, spots[i], states[i]) ? 1 : 0;
+                asBlockByBlock += withQuiet[i] == look.recipe(ShapeSettings.DEFAULT, again, level, level, spots[i], states[i]) ? 1 : 0;
+            }
+        } finally {
+            LeafLook.useQuietSections(true);
+        }
+        expect(name + ": with quiet sections every leaf block of the big oak is drawn as worked out block by block (" + asBlockByBlock
+                + " of " + spots.length + ")", asBlockByBlock == spots.length);
+        expect(name + ": and as without a leaf calendar (" + asWithout + " of " + spots.length + ")", asWithout == spots.length);
+        expect(name + ": the big oak's sections are quiet (" + (after[0] - before[0]) + " quiet, " + (after[1] - before[1]) + " not)",
+                after[0] > before[0] && after[1] == before[1]);
+
+        // Two chunk sections above the top of the crown: a spot of none of its sections.
+        BlockPos aside = Arrays.stream(spots).max(Comparator.comparingInt(BlockPos::getY)).orElseThrow().above(32);
+        // Whether the spot aside is in a quiet section: each timed round with quiet sections judges it once, and
+        // each of the oak's sections once.
+        long[] beforeAside = look.quietCounters();
+        look.recipe(ShapeSettings.DEFAULT, LeafClock.of(clock.years(), clock.step()), level, level, aside, states[0]);
+        long asideQuiet = look.quietCounters()[0] - beforeAside[0];
+        long sections = Arrays.stream(spots).mapToLong(SectionPos::asLong).distinct().count();
+        long none = Long.MAX_VALUE;
+        long quiet = Long.MAX_VALUE;
+        long blockByBlock = Long.MAX_VALUE;
+        long[] beforeTiming = look.quietCounters();
+        for (int go = 0; go < TIMING_GOES; go++) {
+            none = Math.min(none, timedRecipes(look, null, level, spots, states, aside));
+            quiet = Math.min(quiet, timedRecipes(look, clock, level, spots, states, aside));
+            LeafLook.useQuietSections(false);
+            try {
+                blockByBlock = Math.min(blockByBlock, timedRecipes(look, clock, level, spots, states, aside));
+            } finally {
+                LeafLook.useQuietSections(true);
+            }
+        }
+        log(String.format(Locale.ROOT, "%s: the recipes of the big oak's %d leaf blocks in the summer of plains, built afresh, take %.1f "
+                        + "millionths of a second without a leaf calendar (as before 0.8.0), %.1f with quiet sections and %.1f worked "
+                        + "out block by block",
+                name, spots.length, none / 1000.0, quiet / 1000.0, blockByBlock / 1000.0));
+        // Worked out block by block the leaf model never asks whether a section is quiet, and without a leaf
+        // calendar it asks nothing at all: every section judged while timing was judged with quiet sections on.
+        long[] afterTiming = look.quietCounters();
+        long rounds = (long) TIMING_GOES * TIMING_ROUNDS;
+        long foundQuiet = afterTiming[0] - beforeTiming[0];
+        long foundBusy = afterTiming[1] - beforeTiming[1];
+        expect(name + ": in every timed round each of the big oak's " + sections + " sections is quiet (" + foundQuiet + " quiet, "
+                + foundBusy + " not, in " + rounds + " rounds)",
+                foundQuiet == rounds * (sections + asideQuiet) && foundBusy == rounds * (1 - asideQuiet));
+    }
+
+    /**
+     * How long the recipes of some spots take per round, in billionths of
+     * a second, for {@link #timeQuietSections}: one go of
+     * {@value #TIMING_ROUNDS} rounds.
+     *
+     * @param clock the moment of the leaf calendar, or null for none; each
+     *              round gets a new clock of the same moment
+     * @param aside a spot in none of the spots' chunk sections, asked
+     *              about before each round
+     */
+    private static long timedRecipes(LeafLook look, @Nullable LeafClock clock, ClientLevel level, BlockPos[] spots, BlockState[] states,
+                                     BlockPos aside) {
+        LevelReader biomes = clock == null ? null : level;
+        long spent = 0;
+        int sum = 0;
+        for (int round = 0; round < TIMING_ROUNDS; round++) {
+            LeafClock fresh = clock == null ? null : LeafClock.of(clock.years(), clock.step());
+            sum += look.recipe(ShapeSettings.DEFAULT, fresh, biomes, level, aside, states[0]);
+            long started = System.nanoTime();
+            for (int i = 0; i < spots.length; i++) {
+                sum += look.recipe(ShapeSettings.DEFAULT, fresh, biomes, level, spots[i], states[i]);
+            }
+            spent += System.nanoTime() - started;
+        }
+        // The sum is used, so that nothing of the work can be left out.
+        if (sum == Integer.MIN_VALUE) {
+            log("(the recipes added up to the smallest number there is)");
+        }
+        return spent / TIMING_ROUNDS;
+    }
+
     /** After the redraw of a look, from the first camera spot. */
     private static void checkShot(Minecraft minecraft, Shot current) {
         ClientLevel level = minecraft.level;
@@ -844,6 +1015,17 @@ public final class DevSelfTest {
                 clock != null && !clock.years().byCalendar() && clientYear.equals(serverSide[0]));
         expect(name + ": the player's game and the server have the scene's place at the same moment (" + here + ")",
                 String.valueOf(here).equals(serverSide[1]));
+        // And so for every biome, not only the scene's (plains, whose year is the calendar's).
+        Map<String, String> serverYears = serverYears(minecraft.getSingleplayerServer());
+        Map<String, String> clientYears = new TreeMap<>();
+        Registry<Biome> clientBiomes = level.registryAccess().registryOrThrow(Registries.BIOME);
+        for (Map.Entry<ResourceKey<Biome>, Biome> entry : clientBiomes.entrySet()) {
+            LeafYear year = clock == null ? null : clock.years().of(entry.getValue());
+            clientYears.put(entry.getKey().location().toString(), year == null ? "none" : year.toString());
+        }
+        long differ = clientYears.entrySet().stream().filter(entry -> !entry.getValue().equals(serverYears.get(entry.getKey()))).count();
+        expect(name + ": the player's game and the server have the same leaf year for every one of the " + clientYears.size()
+                + " biomes (" + differ + " differ)", clientYears.size() > 40 && differ == 0 && clientYears.keySet().equals(serverYears.keySet()));
 
         // What the chunk builder was handed, over everything it built.
         long[] counted = LeafModels.counters();
@@ -924,6 +1106,9 @@ public final class DevSelfTest {
                     shaded += level.getBrightness(LightLayer.SKY, column.set(x, OAK_FROM.getY(), z)) < 15 ? 1 : 0;
                 }
             }
+        }
+        if (time == Time.FULL && QUIET_TIMED_IN.equals(name) && clock != null) {
+            timeQuietSections(name, level, clock, spots, held);
         }
         int leafBlocks = oakLeaves - bareBlocks;
         double lightAtLeaf = leafBlocks == 0 ? 15.0 : lightAtLeaves / (double) leafBlocks;

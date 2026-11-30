@@ -17,6 +17,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -194,9 +195,7 @@ public final class DynamicLeavesCommand {
         LeafClock clock = LeafCalendar.clockOf(level, LeafCalendar.serverSettings());
         LeafWalker walker = LeafWalker.of(level);
         long[] counters = walker.counters();
-        source.sendSuccess(() -> Component.literal("Leaf calendar: " + clock
-                + (clock.allFull() ? " (every tree in full leaf)" : clock.allBare() ? " (every tree that sheds is bare)"
-                        : clock.falling() ? " (leaves falling somewhere)" : " (each place by its own year)"))
+        source.sendSuccess(() -> Component.literal("Leaf calendar: " + clock + ". " + places(level, clock) + ".")
                 .withStyle(ChatFormatting.GRAY), false);
         BlockPos at = BlockPos.containing(source.getPosition());
         Holder<Biome> biome = level.getNoiseBiome(at.getX() >> 2, at.getY() >> 2, at.getZ() >> 2);
@@ -220,6 +219,41 @@ public final class DynamicLeavesCommand {
                 + ". Fruit taken off spots that went bare: " + counters[LeafWalker.FRUIT_DROPPED] + ".")
                 .withStyle(ChatFormatting.GRAY), false);
         return 1;
+    }
+
+    /**
+     * How many of the world's biomes with a winter stand where in their
+     * leaf years, in words: so many in full leaf, so many bare, so many
+     * losing their leaves and so many getting them back. Somewhere it is
+     * nearly always winter (a snowy biome is bare all year), so "every
+     * tree in full leaf" would hardly ever be true; the counts say how the
+     * world stands. Public for the tests.
+     *
+     * @param level the world, whose list of biomes is counted
+     * @param clock the leaf calendar the moments are from
+     */
+    public static String places(ServerLevel level, LeafClock clock) {
+        int full = 0;
+        int bare = 0;
+        int falling = 0;
+        int back = 0;
+        for (Biome biome : level.registryAccess().registryOrThrow(Registries.BIOME)) {
+            LeafMoment moment = clock.moment(biome);
+            if (moment == null) {
+                continue;
+            }
+            if (moment.full()) {
+                full++;
+            } else if (moment.bare()) {
+                bare++;
+            } else if (moment.falling()) {
+                falling++;
+            } else {
+                back++;
+            }
+        }
+        return "Biomes with a winter: " + full + " in full leaf, " + bare + " bare, " + falling + " losing their leaves, "
+                + back + " getting them back";
     }
 
     /**

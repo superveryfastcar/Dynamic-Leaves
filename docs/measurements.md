@@ -156,6 +156,43 @@ have been swapped yet or not.
 
 ---
 
+## The leaf model in summer (0.8.3)
+
+Since 0.8.0 every place goes by its own year, and the snowy places are
+bare all year, so the leaf calendar as a whole is never all in full leaf.
+From 0.8.0 to 0.8.2 that kept the leaf model's summer shortcut from ever
+coming into play: in summer every leaf block was worked out, with the
+stage of each of its leaf neighbors. 0.8.3 brings the shortcut back per
+chunk section (quiet sections, see the README).
+
+The self test times the recipes of the big oak of its scene in the summer
+of plains, the way the chunk builder meets them in sections it builds
+afresh: blocks and biomes read from the player's world, a new clock of
+the same moment before each round so that the leaf model remembers
+nothing of the oak, the three ways taking turns, the fastest of 30 goes
+of each.
+
+| Way | Without Sodium: 1,641 leaf blocks | With Sodium 0.8.13: 1,596 leaf blocks | Per leaf block |
+| --- | --- | --- | --- |
+| Without a leaf calendar (summer before 0.8.0) | 605 µs | 588 µs | 0.37 µs |
+| Quiet sections (0.8.3) | 619 µs | 600 µs | 0.38 µs |
+| Every leaf block worked out (summer from 0.8.0 to 0.8.2) | 759 µs | 731 µs | 0.46 µs |
+
+(The oak is grown afresh in every run, so its number of leaf blocks
+differs a little. A recipe includes reading the block's six neighbors,
+which is most of its cost.)
+
+So in summer 0.8.0 to 0.8.2 made the leaf model's recipes about a quarter
+dearer than before, and quiet sections take that back to within a few
+percent. The recipes are the same both ways: the game test
+`quietSectionsGiveTheSameRecipes` holds them against each other on every
+fifth step of the year, and the self test holds every one of the oak's
+recipes against the one without a leaf calendar.
+
+The game tests do not time this: on a server every look at a chunk from
+the server's thread goes through the server's own small memory of
+chunks, and a test there would time that instead.
+
 ## The leaves in the air
 
 In the same scene, over the days of the fall, with the default settings

@@ -86,9 +86,8 @@ public final class LeafClock {
     @Nullable
     private final Map<Biome, LeafMoment> byBiome;
 
-    /** Whether every place is in full leaf, whether every place with a winter is bare, whether leaves fall anywhere. */
+    /** Whether every place is in full leaf, and whether leaves fall anywhere. */
     private final boolean allFull;
-    private final boolean allBare;
     private final boolean falling;
 
     /** A day, a tree's stretch, the buds' part of it and the longest delay, in units. */
@@ -133,13 +132,11 @@ public final class LeafClock {
         }
         Map<Biome, LeafYear> yearOfBiome = years.byBiome();
         boolean full = true;
-        boolean bare = true;
         boolean fall = false;
         if (yearOfBiome == null) {
             this.byBiome = null;
             LeafMoment calendar = moments[0];
             full = calendar.full();
-            bare = calendar.bare();
             fall = calendar.falling();
         } else {
             Map<Biome, LeafMoment> map = new IdentityHashMap<>(yearOfBiome.size() * 2);
@@ -147,15 +144,11 @@ public final class LeafClock {
                 LeafMoment moment = byYear.get(entry.getValue());
                 map.put(entry.getKey(), moment);
                 full &= moment.full();
-                bare &= moment.bare();
                 fall |= moment.falling();
             }
             this.byBiome = map;
-            // Without any biome that has a winter, nothing is ever bare.
-            bare &= !map.isEmpty();
         }
         this.allFull = full;
-        this.allBare = bare;
         this.falling = fall;
 
         // The leaf blocks named in the settings that the game knows, each
@@ -277,11 +270,6 @@ public final class LeafClock {
      */
     public boolean falling() {
         return falling;
-    }
-
-    /** Whether every leaf spot of a tree that sheds is bare at this step, in every place with a winter. */
-    public boolean allBare() {
-        return allBare;
     }
 
     /**
