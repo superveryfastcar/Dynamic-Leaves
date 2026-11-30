@@ -1516,7 +1516,7 @@ public final class BareBranchGameTests {
     /**
      * Every new distance from its branch that Dynamic Trees works out for a
      * leaf block of a kind that goes bare reaches the players who see it
-     * (since 0.8.2). The players' games draw a leaf spot's stage in autumn
+     * (since 0.8.1). The players' games draw a leaf spot's stage in autumn
      * and spring by that distance, the same way the walker on the server
      * swaps its blocks by it. Dynamic Trees writes the new distance without
      * telling the players, and Dynamic Leaves' patch into Dynamic Trees

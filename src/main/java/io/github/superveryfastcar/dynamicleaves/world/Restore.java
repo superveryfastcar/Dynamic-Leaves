@@ -79,13 +79,13 @@ import net.minecraft.world.level.storage.LevelResource;
  *       the game writes it from its unload queue, which it only works
  *       through while a tick has time to spare. The sweep waits until the
  *       game is done with it, so that it never reads an older copy (since
- *       0.8.2).</li>
+ *       0.8.1).</li>
  *   <li>Last, once all region files of a world are done, every chunk the
  *       game holds is looked at once more, the same way: swept from
  *       memory, or read from disk if the game has let go of it meanwhile.
  *       A chunk the game made after the last save, and could not write at
  *       the start because the game's own work on it was not finished, is
- *       in no region file yet (since 0.8.2). Sweeping a chunk the game
+ *       in no region file yet (since 0.8.1). Sweeping a chunk the game
  *       holds in full costs little, since a section without bare blocks is
  *       passed over by its list of block states; a finished chunk the game
  *       holds only in part is loaded in full for a moment, as in the pass
@@ -720,7 +720,7 @@ public final class Restore {
             if (Files.size(file) < HEADER_BYTES) {
                 // A region file the game made and never wrote a chunk into
                 // can be shorter than its table of contents, or empty: it
-                // names no chunk. (Before 0.8.2 this logged a warning with
+                // names no chunk. (Before 0.8.1 this logged a warning with
                 // the whole error.)
                 return new long[0];
             }

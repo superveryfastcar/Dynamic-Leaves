@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Dynamic Leaves' one patch into Dynamic Trees (since 0.8.2): players' games
+ * Dynamic Leaves' one patch into Dynamic Trees (since 0.8.1): players' games
  * hear about every change of a shedding leaf block's distance from its
  * branch.
  *
@@ -40,7 +40,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *
  * <h2>If Dynamic Trees changes</h2>
  * {@code require = 0}: if a later Dynamic Trees no longer has this call, the
- * patch is left out and everything works as before 0.8.2 (a few leaves may
+ * patch is left out and everything works as before 0.8.1 (a few leaves may
  * then be drawn one stage off). {@link DynamicLeavesMixinPlugin} says so in
  * the log once at start.
  */

@@ -1200,7 +1200,7 @@ public final class TreeYearGameTests {
 
             // A region file shorter than its table of contents names no chunk either,
             // not even the entries it has the bytes for; nor does an empty one. The
-            // game can leave such a file behind. (Since 0.8.2 quietly: before, each
+            // game can leave such a file behind. (Since 0.8.1 quietly: before, each
             // of them put a warning with the whole error into the log.)
             Path cut = folder.resolve("r.1.1.mca");
             Files.write(cut, Arrays.copyOf(header, 100));
@@ -1420,7 +1420,7 @@ public final class TreeYearGameTests {
 
     /**
      * Land that no region file names yet is swept too, in the last pass over
-     * the chunks the game holds (since 0.8.2). The game can make land after
+     * the chunks the game holds (since 0.8.1). The game can make land after
      * the worlds were last written and be unable to write it when the sweep
      * begins, because its own work on the land still holds it; then no
      * region file names that land while the sweep goes through them. Here

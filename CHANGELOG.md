@@ -3,10 +3,11 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
-## 0.8.2
+## 0.8.1
 
-The fixes from the code review of 2026-11-29 that were left for a closer
-look. Nothing changes in the settings or in how the trees look.
+Fixes from the code review of 2026-11-29, with those that were left for
+a closer look (and checked again in a second review). Nothing changes in
+the settings or in how the trees look.
 
 - **Players' games know every leaf's distance from its branch.** In
   autumn and spring a player's game draws each leaf spot's stage by how
@@ -22,7 +23,7 @@ look. Nothing changes in the settings or in how the trees look.
   This is the mod's first patch into Dynamic Trees (a mixin, after the
   write in `DynamicLeavesBlock.updateHydro`). If a later Dynamic Trees
   changes that code, the patch is left out, the log says so once at the
-  start, and everything works as in 0.8.1.
+  start, and a few leaves may be drawn a stage off, as before.
 - **`/dynamicleaves restore` no longer misses a chunk the game is
   unloading.** Such a chunk is no longer among the chunks the game holds,
   and the game may not have written its newest form yet, so the sweep
@@ -43,20 +44,6 @@ look. Nothing changes in the settings or in how the trees look.
 - The mod opens two parts of the game's chunk map for reading (an access
   transformer): the chunks the game is unloading, and the list of chunks
   it holds.
-- New game tests (82 now): every new distance of an oak leaf block is
-  passed on to the players, and none for an unchanged distance, during
-  world generation or for a bare block; the last pass of the restore
-  sweeps land that is made while the sweep goes through the region
-  files; stopping a sweep lets go of a chunk it is loading; and region
-  files cut short or empty name no chunk.
-- The self test now holds that the player's game has every leaf's
-  distance as the server has it (it allowed one in fifty to differ).
-
-## 0.8.1
-
-Fixes from the code review of 2026-11-29. Nothing changes in how the
-trees look or when their leaves fall.
-
 - **The leaf model works each leaf block out once per section.** A leaf
   block's look depends on how many leaves its six neighbors have, so
   while a chunk section was built every leaf block's stage was worked out
@@ -92,12 +79,19 @@ trees look or when their leaves fall.
   minute is left as it is and counted in the last message.
 - A comment said that a player without Dynamic Leaves could join a world
   that has it. They cannot: the bare blocks are blocks of the mod.
-- 6 new game tests (79 in all): the leaf model's memories against stages
+- 9 new game tests (82 in all): the leaf model's memories against stages
   worked out afresh, in any order; the walker's order of chunks against
   a plain sort; noticed leaf blocks within the limits; the new picture
   sort against the old one; how the sweep knows a chunk with bare blocks
-  by its data; and a whole sweep over a chunk nobody holds, from disk and
-  back, without making new land.
+  by its data; a whole sweep over a chunk nobody holds, from disk and
+  back, without making new land; every new distance of an oak leaf block
+  passed on to the players, and none for an unchanged distance, during
+  world generation or for a bare block; the last pass of the restore
+  sweeping land that is made while the sweep goes through the region
+  files; and stopping a sweep letting go of a chunk it is loading.
+  Region files cut short or empty name no chunk.
+- The self test now holds that the player's game has every leaf's
+  distance as the server has it (it allowed one in fifty to differ).
 
 ## 0.8.0
 

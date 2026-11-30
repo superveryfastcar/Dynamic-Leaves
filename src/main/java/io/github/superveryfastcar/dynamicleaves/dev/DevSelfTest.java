@@ -934,7 +934,7 @@ public final class DevSelfTest {
                 name, oakLeaves, bareBlocks, lightAtLeaf, darkestBare, shaded, ground, walked[0], walked[1], walked[2], walked[3], walked[4], walked[5] / 1.0e6));
         // The player's game against the server. Dynamic Trees does not send a leaf block's new supply
         // number to the players when only the number changed (its own leaves look the same with any
-        // number); since 0.8.2 Dynamic Leaves' patch passes it on for every kind that goes bare. Before,
+        // number); since 0.8.1 Dynamic Leaves' patch passes it on for every kind that goes bare. Before,
         // such a spot could be a step ahead or behind in the player's game until its block was swapped.
         // Spots that still differ are counted, and left out of the check of the stages.
         // The falling leaves, and what the walker did for this one look.
