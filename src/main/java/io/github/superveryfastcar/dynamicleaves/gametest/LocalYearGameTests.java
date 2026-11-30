@@ -24,14 +24,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -349,7 +357,8 @@ public final class LocalYearGameTests {
         check(years > 100, "enough odd years were made: " + years);
 
         // Years that round to one season. A ten-millionth of a year is far
-        // less than a unit (a unit is about 1/57,000 of the year).
+        // less than a unit (a unit is about 1/57,000 of the year). Such a
+        // year goes by its longest season, not by the first one listed.
         double hair = 1.0e-7;
         PlaceYear nearlyAllWinter = new PlaceYear(List.of(
                 new PlaceYear.Stretch(Season.WINTER, 0.0, 1.0 - hair),
@@ -357,19 +366,45 @@ public final class LocalYearGameTests {
         PlaceYear nearlyAllSummer = new PlaceYear(List.of(
                 new PlaceYear.Stretch(Season.SPRING, 0.3, hair),
                 new PlaceYear.Stretch(Season.SUMMER, 0.3 + hair, 1.0 - hair)));
+        PlaceYear springListedFirst = new PlaceYear(List.of(
+                new PlaceYear.Stretch(Season.SPRING, 0.3, hair),
+                new PlaceYear.Stretch(Season.WINTER, 0.3 + hair, 1.0 - hair)));
+        Map<PlaceYear, LeafMoment.Phase> oneSeason = Map.of(
+                nearlyAllWinter, LeafMoment.Phase.BARE, nearlyAllSummer, LeafMoment.Phase.FULL, springListedFirst, LeafMoment.Phase.BARE);
+        for (Map.Entry<PlaceYear, LeafMoment.Phase> odd : oneSeason.entrySet()) {
+            LeafYear year = LeafYear.of(odd.getKey(), RULES, YEAR);
+            check(year.unitsIn(odd.getValue()) == year.yearUnits(), "a year that rounds to one season is " + odd.getValue()
+                    + " all year: " + year + " from " + odd.getKey());
+            coveredOnce(year, odd.getKey());
+        }
+
+        // A winter, or a cold moment without one, that rounds to nothing is
+        // still bare for its 2 days, whether the stretches next to it have
+        // a length or round to nothing too: then the spell reaches into the
+        // summers beyond them.
+        PlaceYear winterBetweenSummers = new PlaceYear(List.of(
+                new PlaceYear.Stretch(Season.SUMMER, 0.0, 0.5),
+                new PlaceYear.Stretch(Season.WINTER, 0.5, hair),
+                new PlaceYear.Stretch(Season.SUMMER, 0.5 + hair, 0.5 - hair)));
         PlaceYear winterOfNothing = new PlaceYear(List.of(
                 new PlaceYear.Stretch(Season.SUMMER, 0.0, 0.5),
                 new PlaceYear.Stretch(Season.AUTUMN, 0.5, hair),
                 new PlaceYear.Stretch(Season.WINTER, 0.5 + hair, hair),
                 new PlaceYear.Stretch(Season.SPRING, 0.5 + 2 * hair, hair),
                 new PlaceYear.Stretch(Season.SUMMER, 0.5 + 3 * hair, 0.5 - 3 * hair)));
-        Map<PlaceYear, LeafMoment.Phase> oneSeason = Map.of(
-                nearlyAllWinter, LeafMoment.Phase.BARE, nearlyAllSummer, LeafMoment.Phase.FULL, winterOfNothing, LeafMoment.Phase.FULL);
-        for (Map.Entry<PlaceYear, LeafMoment.Phase> odd : oneSeason.entrySet()) {
-            LeafYear year = LeafYear.of(odd.getKey(), RULES, YEAR);
-            check(year.unitsIn(odd.getValue()) == year.yearUnits(), "a year that rounds to one season is " + odd.getValue()
-                    + " all year: " + year + " from " + odd.getKey());
-            coveredOnce(year, odd.getKey());
+        PlaceYear coldMomentOfNothing = new PlaceYear(List.of(
+                new PlaceYear.Stretch(Season.SUMMER, 0.0, 0.5),
+                new PlaceYear.Stretch(Season.AUTUMN, 0.5, hair),
+                new PlaceYear.Stretch(Season.SPRING, 0.5 + hair, hair),
+                new PlaceYear.Stretch(Season.SUMMER, 0.5 + 2 * hair, 0.5 - 2 * hair)));
+        for (PlaceYear blip : List.of(winterBetweenSummers, winterOfNothing, coldMomentOfNothing)) {
+            LeafYear year = LeafYear.of(blip, RULES, YEAR);
+            long twoDays = Math.round(LeafYear.MIN_BARE_DAYS * year.yearUnits() / YEAR.yearLength());
+            check(year.unitsIn(LeafMoment.Phase.BARE) == twoDays, "a winter that rounds to nothing is bare for 2 days ("
+                    + twoDays + " units): " + year + " from " + blip);
+            check(year.unitsIn(LeafMoment.Phase.FALL) > 0 && year.unitsIn(LeafMoment.Phase.RETURN) > 0,
+                    "with its leaves falling before and coming back after, in the summers around it: " + year);
+            coveredOnce(year, blip);
         }
         helper.succeed();
     }
@@ -496,7 +531,8 @@ public final class LocalYearGameTests {
      * biomes without a winter at none, snowy plains bare. Nowhere is
      * everything in full leaf, because somewhere it is winter all year.
      * {@code /dynamicleaves status} counts the places with a winter by where
-     * they stand, as the clock has them.
+     * they stand, as the clock has them; run as a command, its first line
+     * says so for the clock of the world's own date.
      */
     @GameTest(template = "empty", batch = "dynamicleaves_local_year")
     public static void aClockKnowsWhereEveryPlaceStands(GameTestHelper helper) {
@@ -547,7 +583,41 @@ public final class LocalYearGameTests {
             }
             previous = clock;
         }
+        LeafClock today = LeafCalendar.clockOf(level, LeafCalendar.serverSettings());
+        String expected = "Leaf calendar: " + today + ". " + DynamicLeavesCommand.places(level, today) + ".";
+        String first = firstLineOf(helper, "dynamicleaves status");
+        check(expected.equals(first), "/dynamicleaves status begins with the counts of today's clock: " + first);
         helper.succeed();
+    }
+
+    /** Runs a command as an operator at the test's place and gives back the first line it answered, or null. */
+    private static String firstLineOf(GameTestHelper helper, String line) {
+        MinecraftServer server = helper.getLevel().getServer();
+        List<String> said = new ArrayList<>();
+        CommandSourceStack source = new CommandSourceStack(new CommandSource() {
+            @Override
+            public void sendSystemMessage(Component message) {
+                said.add(message.getString());
+            }
+
+            @Override
+            public boolean acceptsSuccess() {
+                return true;
+            }
+
+            @Override
+            public boolean acceptsFailure() {
+                return true;
+            }
+
+            @Override
+            public boolean shouldInformAdmins() {
+                return false;
+            }
+        }, Vec3.atLowerCornerOf(helper.absolutePos(BlockPos.ZERO)), Vec2.ZERO, helper.getLevel(),
+                Commands.LEVEL_OWNERS, "Dynamic Leaves test", Component.literal("Dynamic Leaves test"), server, null);
+        server.getCommands().performPrefixedCommand(source, line);
+        return said.isEmpty() ? null : said.get(0);
     }
 
     /**

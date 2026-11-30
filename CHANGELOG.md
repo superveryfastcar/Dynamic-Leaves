@@ -25,12 +25,17 @@ the trees look or when their leaves fall.
   calendar, as before 0.8.0 (with Sodium: 600, 731 and 588).
 - **A year cut into a single season no longer breaks the leaf calendar.**
   If Seasons cut a place's year so that one season took all of it but a
-  sliver shorter than a step of the leaf calendar, every season rounded
-  to nothing and the leaf year had no parts: making the clock would have
-  failed on the server's tick and in every player's game. Such a year
-  now goes wholly to its longest season: bare if that is winter, in full
-  leaf otherwise. No biome of the climate Seasons ships gives such a
-  year; a biome of another mod could.
+  sliver shorter than a unit of the leaf calendar (1/256 of a step),
+  every season rounded to nothing and the leaf year had no parts: making
+  the clock would have failed on the server's tick and in every player's
+  game. Such a year now goes wholly to its longest season: bare if that
+  is winter, in full leaf otherwise. A winter that rounds to nothing
+  between an autumn and a spring that round to nothing too left the leaf
+  year without parts in the same way; it is now bare for 2 days, as
+  every short winter is: where the stretch next to a short bare spell
+  rounds to nothing, the spell reaches half way into the next stretch
+  that has a length. No biome of the climate Seasons ships gives such
+  years; a biome of another mod could.
 - **`/dynamicleaves status` counts the places.** Its first line said
   "every tree in full leaf" or "every tree that sheds is bare", which
   since 0.8.0 could not be true while snowy places are bare all year. It
@@ -42,23 +47,35 @@ the trees look or when their leaves fall.
   had left the world, until that thread drew a leaf again. It now holds
   it weakly and lets go of it when it is done.
 - Docs: a tree on the border of two biomes goes by both, block by block
-  (README, the leaf calendar); seeds start in the second half of summer
-  and come most through autumn, Dynamic Trees' default (the code
-  comments said late summer and early autumn); falling leaves look at
-  nothing on days when leaves fall nowhere in the world.
-- 4 new game tests (86 in all with those of 0.8.1): a taiga laid over
+  (README, the leaf calendar); seeds begin about a third of the way into
+  summer, few at first, and fall at the full rate from the end of summer
+  through all of autumn, Dynamic Trees' default (the code comments said
+  late summer and early autumn); falling leaves look at nothing on days
+  when leaves fall nowhere in the world; a section's list of biomes may
+  name more than it holds (a biome that has left it, and in new land
+  plains, the biome every section starts with), which only costs the
+  shortcut. `LeafClock.allBare`, which only the tests still used once
+  the status counts the places, is gone.
+- 5 new game tests (87 in all with those of 0.8.1): a taiga laid over
   half an oak loses its leaves days before the plains half, with the
   walker and the leaf model agreeing on every spot; quiet sections give
-  the same recipes as block by block; trees rest by their place's own
-  year on real dates (a taiga in its winter while plains grow, snowy
-  plains that grow in the calendar's summer and not in its spring); and
-  new years of the places make new leaf years. Old tests now also cover
-  two windows of 3 and 9 days that share a short spell in the ratio of
-  their lengths, every day of a local winter bare in 120 random years,
-  years that round to a single season, and the counts of the status. The
-  self test now compares the leaf year of every biome between the
-  player's game and the server (the notes of 0.8.0 said it did; it
-  compared only the scene's place) and times quiet sections.
+  the same recipes as block by block; a section is quiet only while it
+  and each of the six sections around it list nothing but places in full
+  leaf, and the leaf model judges it again with every new clock; trees
+  rest by their place's own year on real dates (a taiga in its winter
+  while plains grow, snowy plains that grow in the calendar's summer and
+  not in its spring); and new years of the places make new leaf years.
+  Old tests now also cover two windows of 3 and 9 days that share a
+  short spell in the ratio of their lengths, every day of a local winter
+  bare in 120 random years, years that round to a single season (by the
+  longest one) and winters that round to nothing (bare for 2 days), the
+  counts of the status, also as the command says them, and no quiet
+  section next to snowy plains laid over an oak. The self test now
+  compares the leaf year of every biome between the player's game and
+  the server (the notes of 0.8.0 said it did; it compared only the
+  scene's place), holds the recipes of quiet sections against those
+  worked out block by block, and times them; the times only go to the
+  log, so that a busy machine cannot fail it.
 
 ## 0.8.1
 

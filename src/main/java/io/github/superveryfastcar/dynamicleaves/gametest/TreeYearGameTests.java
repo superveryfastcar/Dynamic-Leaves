@@ -1010,7 +1010,7 @@ public final class TreeYearGameTests {
             // not, and which is which is asked of every single block.
             int autumn = YEAR.seasonLength(Season.AUTUMN);
             LeafClock fall = clockOn(Season.AUTUMN, autumn - Math.max(1, (int) RULES.fallDays() / 2));
-            check(fall.falling() && !fall.allFull() && !fall.allBare(), "the day picked is in the middle of the fall");
+            check(fall.falling() && !fall.allFull() && !fall.calendarMoment().bare(), "the day picked is in the middle of the fall");
             LeafWalker.fixClock(fall);
             int shed = walk(level, tree.root);
             check(shed > 0, "part of the crown has shed by then: " + shed + " blocks");

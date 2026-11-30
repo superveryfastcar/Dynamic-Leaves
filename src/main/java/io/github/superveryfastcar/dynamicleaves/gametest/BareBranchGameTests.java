@@ -511,7 +511,7 @@ public final class BareBranchGameTests {
         Block spruce = block("dynamictrees:spruce_leaves");
         LeafClock summer = clockOn(Season.SUMMER, 3);
         LeafClock winter = clockOn(Season.WINTER, 3);
-        check(summer.allFull() && winter.allBare(), "summer is all in leaf, winter all bare");
+        check(summer.allFull() && winter.calendarMoment().bare(), "summer is all in leaf, winter all bare");
         LeafMoment inSummer = summer.calendarMoment();
         LeafMoment inWinter = winter.calendarMoment();
         check(inSummer.full() && inWinter.bare(), "a place whose seasons are the calendar's is in leaf in summer and bare in winter");
@@ -1500,9 +1500,14 @@ public final class BareBranchGameTests {
                     "the snowy plains cover a good part of the crown, not all: " + snowy + " of " + summer.size());
             check(gone == snowy, "the walker made exactly those bare: " + gone);
             check(walk(level, summer.keySet()) == 0, "a second look finds nothing more to do");
-            // Next to the snowy plains no section is quiet; the recipes are those worked out block by block.
+            // Next to the snowy plains no section is quiet: each section of the crown holds some of them or
+            // shares a side with one that does. The recipes are those worked out block by block.
             List<BlockPos> spots = bySection(summer.keySet());
+            long[] before = look.quietCounters();
             int[] withQuiet = recipes(look, LeafClock.of(years, summerClock.step()), level, spots);
+            long[] after = look.quietCounters();
+            check(after[0] == before[0] && after[1] > before[1], "next to the snowy plains no section of the crown is quiet: "
+                    + (after[0] - before[0]) + " quiet, " + (after[1] - before[1]) + " not");
             int[] blockByBlock = recipesBlockByBlock(look, LeafClock.of(years, summerClock.step()), level, spots);
             for (int i = 0; i < spots.size(); i++) {
                 check(withQuiet[i] == blockByBlock[i], "the recipe at the edge of the snowy plains is the one worked out block by block, at "
@@ -1659,10 +1664,13 @@ public final class BareBranchGameTests {
             }
 
             for (long step = 0; step < LeafCalendarGameTests.stepsPerYear(RULES, YEAR); step += 5) {
-                int[] withQuiet = recipes(look, LeafClock.of(years, step), level, spots);
-                int[] blockByBlock = recipesBlockByBlock(look, LeafClock.of(years, step), level, spots);
-                for (int i = 0; i < spots.size(); i++) {
-                    check(withQuiet[i] == blockByBlock[i], "the recipe is the one worked out block by block, at " + spots.get(i)
+                // Every other step the spots go the other way round, so that the section asked about first
+                // with a new clock is the one asked about last with the clock before.
+                List<BlockPos> order = step / 5 % 2 == 0 ? spots : spots.reversed();
+                int[] withQuiet = recipes(look, LeafClock.of(years, step), level, order);
+                int[] blockByBlock = recipesBlockByBlock(look, LeafClock.of(years, step), level, order);
+                for (int i = 0; i < order.size(); i++) {
+                    check(withQuiet[i] == blockByBlock[i], "the recipe is the one worked out block by block, at " + order.get(i)
                             + ", step " + step);
                 }
             }
@@ -1671,6 +1679,96 @@ public final class BareBranchGameTests {
             tidy(tree);
         }
         helper.succeed();
+    }
+
+    /**
+     * A chunk section is quiet only when it and each of the six sections
+     * it shares a side with list no place that may show anything but full
+     * leaf ({@link LeafLook}, quiet sections): a leaf block at the edge of
+     * a section hides its faces by the leaves of its neighbors in the
+     * next one. Over a section of plains in the calendar's summer, snowy
+     * plains (bare all year) are laid over one whole neighbor section at a
+     * time, on each of the six sides: the section is not quiet while they
+     * are there, and quiet again once the plains are back. The same for a
+     * cube of 4 blocks inside the section itself.
+     *
+     * <p>And what the leaf model found holds for one clock only: asked
+     * twice with the same clock it judges a section once; asked next with
+     * a clock of the calendar's winter, when plains are bare, it judges the
+     * same section again and finds it not quiet, and the leaf block there
+     * is drawn as worked out on its own.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_quiet_sides", timeoutTicks = 400)
+    public static void aQuietSectionLooksAtItsSixNeighbours(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafLook look = LeafLook.forThread();
+        LeafYears years = LeafYears.forLevel(level, RULES, YEAR, null);
+        check(!years.byCalendar(), "the server knows the years of the places");
+        long summer = LeafCalendarGameTests.stepOn(RULES, YEAR, Season.SUMMER, 7);
+        long winter = LeafCalendarGameTests.stepOn(RULES, YEAR, Season.WINTER, 3);
+        // The section above the one the test stands in, and a leaf block in its middle (asked about, not placed).
+        SectionPos section = SectionPos.of(helper.absolutePos(new BlockPos(1, 1, 1))).offset(0, 1, 0);
+        BlockPos spot = section.center();
+        BlockState leaf = block("dynamictrees:oak_leaves").defaultBlockState();
+        check(quietAt(look, years, summer, level, spot, leaf), "a section of plains in the calendar's summer is quiet");
+        int[][] sides = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+        for (int[] side : sides) {
+            SectionPos next = section.offset(side[0], side[1], side[2]);
+            String box = next.minBlockX() + " " + next.minBlockY() + " " + next.minBlockZ() + " "
+                    + next.maxBlockX() + " " + next.maxBlockY() + " " + next.maxBlockZ();
+            String where = "the section on side " + Arrays.toString(side);
+            fillBiome(level, box, "minecraft:snowy_plains");
+            try {
+                check(!quietAt(look, years, summer, level, spot, leaf), "with snowy plains in " + where + ", a section is not quiet");
+            } finally {
+                fillBiome(level, box, "minecraft:plains");
+            }
+            check(quietAt(look, years, summer, level, spot, leaf), "with the plains back in " + where + ", it is quiet again");
+        }
+        String cube = spot.getX() + " " + spot.getY() + " " + spot.getZ() + " " + (spot.getX() + 3) + " " + (spot.getY() + 3) + " "
+                + (spot.getZ() + 3);
+        fillBiome(level, cube, "minecraft:snowy_plains");
+        try {
+            check(!quietAt(look, years, summer, level, spot, leaf), "with a cube of snowy plains in it, a section is not quiet");
+        } finally {
+            fillBiome(level, cube, "minecraft:plains");
+        }
+        check(quietAt(look, years, summer, level, spot, leaf), "with the plains back in it, it is quiet again");
+
+        // The memory of quiet: one judgement per section and clock, none carried over to the next clock.
+        LeafClock summerClock = LeafClock.of(years, summer);
+        LeafClock winterClock = LeafClock.of(years, winter);
+        long[] before = look.quietCounters();
+        look.recipe(ShapeSettings.DEFAULT, summerClock, level, level, spot, leaf);
+        look.recipe(ShapeSettings.DEFAULT, summerClock, level, level, spot, leaf);
+        long[] between = look.quietCounters();
+        check(between[0] == before[0] + 1 && between[1] == before[1], "with one clock the section is judged once, quiet: "
+                + (between[0] - before[0]) + " quiet, " + (between[1] - before[1]) + " not");
+        int inWinter = look.recipe(ShapeSettings.DEFAULT, winterClock, level, level, spot, leaf);
+        long[] after = look.quietCounters();
+        check(after[0] == between[0] && after[1] == between[1] + 1, "with the next clock, of the calendar's winter, it is judged "
+                + "again and is not quiet: " + (after[0] - between[0]) + " quiet, " + (after[1] - between[1]) + " not");
+        LeafLook.useQuietSections(false);
+        try {
+            check(inWinter == look.recipe(ShapeSettings.DEFAULT, LeafClock.of(years, winter), level, level, spot, leaf),
+                    "and the leaf block is drawn as worked out on its own");
+        } finally {
+            LeafLook.useQuietSections(true);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Whether the leaf model finds the section of a spot quiet at a step of
+     * the leaf calendar, asked with a new clock, so that it remembers
+     * nothing; checks that it judged the section once.
+     */
+    private static boolean quietAt(LeafLook look, LeafYears years, long step, ServerLevel level, BlockPos spot, BlockState leaf) {
+        long[] before = look.quietCounters();
+        look.recipe(ShapeSettings.DEFAULT, LeafClock.of(years, step), level, level, spot, leaf);
+        long[] after = look.quietCounters();
+        check(after[0] + after[1] == before[0] + before[1] + 1, "the leaf model judged the section of " + spot + " once");
+        return after[0] > before[0];
     }
 
     /** Spots in the order the game's chunk builder takes them: section by section, then by position. */

@@ -872,10 +872,15 @@ public final class DevSelfTest {
      * that the chunk builder's work in the background, which comes and
      * goes, weighs on all three alike; of {@value #TIMING_GOES} goes the
      * fastest of each way stands, because whatever else the machine was
-     * doing can only have made a go slower. Checked: every recipe with
-     * quiet sections is the one without a leaf calendar, the oak's
-     * sections are found quiet, and quiet sections cost less than working
-     * every block out.</p>
+     * doing can only have made a go slower.</p>
+     *
+     * <p>Checked: every recipe with quiet sections is the one worked out
+     * block by block and the one without a leaf calendar, the oak's
+     * sections are found quiet, and they are found quiet in every timed
+     * round too, so the times with quiet sections are those of the
+     * shortcut. The times themselves are only written to the log: which
+     * way is faster is what they measure, and a busy machine must not make
+     * the self test fail.</p>
      */
     private static void timeQuietSections(String name, ClientLevel level, LeafClock clock, List<BlockPos> oakSpots,
                                           List<BlockState> oakStates) {
@@ -898,22 +903,41 @@ public final class DevSelfTest {
         LeafLook look = LeafLook.forThread();
         long[] before = look.quietCounters();
         LeafClock fresh = LeafClock.of(clock.years(), clock.step());
-        int same = 0;
+        int[] withQuiet = new int[spots.length];
         for (int i = 0; i < spots.length; i++) {
-            same += look.recipe(ShapeSettings.DEFAULT, fresh, level, level, spots[i], states[i])
-                    == look.recipe(ShapeSettings.DEFAULT, null, null, level, spots[i], states[i]) ? 1 : 0;
+            withQuiet[i] = look.recipe(ShapeSettings.DEFAULT, fresh, level, level, spots[i], states[i]);
         }
         long[] after = look.quietCounters();
-        expect(name + ": with quiet sections every leaf block of the big oak is drawn as without a leaf calendar (" + same + " of "
-                + spots.length + ")", same == spots.length);
+        int asWithout = 0;
+        int asBlockByBlock = 0;
+        LeafClock again = LeafClock.of(clock.years(), clock.step());
+        LeafLook.useQuietSections(false);
+        try {
+            for (int i = 0; i < spots.length; i++) {
+                asWithout += withQuiet[i] == look.recipe(ShapeSettings.DEFAULT, null, null, level, spots[i], states[i]) ? 1 : 0;
+                asBlockByBlock += withQuiet[i] == look.recipe(ShapeSettings.DEFAULT, again, level, level, spots[i], states[i]) ? 1 : 0;
+            }
+        } finally {
+            LeafLook.useQuietSections(true);
+        }
+        expect(name + ": with quiet sections every leaf block of the big oak is drawn as worked out block by block (" + asBlockByBlock
+                + " of " + spots.length + ")", asBlockByBlock == spots.length);
+        expect(name + ": and as without a leaf calendar (" + asWithout + " of " + spots.length + ")", asWithout == spots.length);
         expect(name + ": the big oak's sections are quiet (" + (after[0] - before[0]) + " quiet, " + (after[1] - before[1]) + " not)",
                 after[0] > before[0] && after[1] == before[1]);
 
         // Two chunk sections above the top of the crown: a spot of none of its sections.
         BlockPos aside = Arrays.stream(spots).max(Comparator.comparingInt(BlockPos::getY)).orElseThrow().above(32);
+        // Whether the spot aside is in a quiet section: each timed round with quiet sections judges it once, and
+        // each of the oak's sections once.
+        long[] beforeAside = look.quietCounters();
+        look.recipe(ShapeSettings.DEFAULT, LeafClock.of(clock.years(), clock.step()), level, level, aside, states[0]);
+        long asideQuiet = look.quietCounters()[0] - beforeAside[0];
+        long sections = Arrays.stream(spots).mapToLong(SectionPos::asLong).distinct().count();
         long none = Long.MAX_VALUE;
         long quiet = Long.MAX_VALUE;
         long blockByBlock = Long.MAX_VALUE;
+        long[] beforeTiming = look.quietCounters();
         for (int go = 0; go < TIMING_GOES; go++) {
             none = Math.min(none, timedRecipes(look, null, level, spots, states, aside));
             quiet = Math.min(quiet, timedRecipes(look, clock, level, spots, states, aside));
@@ -928,8 +952,15 @@ public final class DevSelfTest {
                         + "millionths of a second without a leaf calendar (as before 0.8.0), %.1f with quiet sections and %.1f worked "
                         + "out block by block",
                 name, spots.length, none / 1000.0, quiet / 1000.0, blockByBlock / 1000.0));
-        expect(String.format(Locale.ROOT, "%s: quiet sections cost less than working every leaf block out (%.1f against %.1f millionths "
-                + "of a second)", name, quiet / 1000.0, blockByBlock / 1000.0), quiet < blockByBlock);
+        // Worked out block by block the leaf model never asks whether a section is quiet, and without a leaf
+        // calendar it asks nothing at all: every section judged while timing was judged with quiet sections on.
+        long[] afterTiming = look.quietCounters();
+        long rounds = (long) TIMING_GOES * TIMING_ROUNDS;
+        long foundQuiet = afterTiming[0] - beforeTiming[0];
+        long foundBusy = afterTiming[1] - beforeTiming[1];
+        expect(name + ": in every timed round each of the big oak's " + sections + " sections is quiet (" + foundQuiet + " quiet, "
+                + foundBusy + " not, in " + rounds + " rounds)",
+                foundQuiet == rounds * (sections + asideQuiet) && foundBusy == rounds * (1 - asideQuiet));
     }
 
     /**

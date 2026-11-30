@@ -60,7 +60,10 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * What is remembered holds for one clock and one world; a new step of the
  * calendar or another world empties the memories. That is why each thread
  * has its own ({@link #forThread}); a worker must not be shared between
- * threads.
+ * threads. A biome laid over land by command between two steps
+ * ({@code /fillbiome}) can leave a worker's memory of places, or of its
+ * last section, behind for that section until the next step; the game
+ * itself never changes a biome.
  *
  * <h2>Each place its own year</h2>
  * Every biome goes by its own leaf year ({@link LeafClock#moment}): a
@@ -355,11 +358,13 @@ public final class LeafLook implements Surround.LeafCover {
      * moment.
      *
      * <p>The answer comes from the lists of biomes of the section and of
-     * the six sections it shares a side with. A list may still name a
-     * biome that has left its section, never the other way round, so
-     * "quiet" is certain, and "not quiet" at worst costs the shortcut. A
-     * section whose chunk the world does not hold is never quiet: the
-     * blocks there are then worked out one by one, as they always were.</p>
+     * the six sections it shares a side with. A list may name more than
+     * the section holds, never less: a biome that has left it, and in new
+     * land plains, the biome every section starts with, until its chunk
+     * has been saved and loaded again. So "quiet" is certain, and "not
+     * quiet" at worst costs the shortcut. A section whose chunk the world
+     * does not hold is never quiet: the blocks there are then worked out
+     * one by one, as they always were.</p>
      */
     private boolean quietSection() {
         long key = SectionPos.asLong(sectionX, sectionY, sectionZ);

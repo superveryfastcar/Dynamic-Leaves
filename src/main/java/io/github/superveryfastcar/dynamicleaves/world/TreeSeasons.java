@@ -70,8 +70,9 @@ import net.minecraft.world.level.biome.Biome;
  *       Trees itself works out from the season number
  *       ({@link ActiveSeasonGrowthCalculator}, its curves for a temperate
  *       year): growth picks up through spring, is at its highest through
- *       summer and falls off through autumn; seeds start in the second
- *       half of summer and come most through autumn (Dynamic Trees'
+ *       summer and falls off through autumn; seeds begin about a third
+ *       of the way into summer, few at first, and fall at the full rate
+ *       from the end of summer through all of autumn (Dynamic Trees'
  *       default; a tree kind's own seed setting can move it); fruit follows
  *       the growth. They are used as they are, so a tree pack that moves a
  *       tree's fruit or seeds to another part of the year keeps
