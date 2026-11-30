@@ -3,6 +3,28 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.8.2
+
+Fixes from a fresh review of the settings screen work (2026-11-30).
+Nothing changes for players except one answer of a command.
+
+- **`/dynamicleaves restore stop` warns** when the bare blocks were
+  switched on in the settings while the sweep ran (on the settings screen
+  or in the file). They come back as soon as the sweep stops, near the
+  players first, so the world is not ready for Dynamic Leaves to be taken
+  out. The sweep's own last line already said so when it finished.
+- **Tests:** the restore test now checks that bare blocks switched on from
+  the settings screen during a sweep really wait: the walker, a single
+  leaf spot and the sweep of a chunk all keep the leaves, the player who
+  started the sweep is told once, and stopping the sweep brings the bare
+  blocks back. The test also always puts the setting back, and waits for
+  NeoForge to read the settings file back before it ends, so that it
+  cannot change the settings of a later test.
+- **Tests:** the season source test now also checks that Dynamic Leaves,
+  when it takes its place as Dynamic Trees' season source, goes by the
+  setting as it was when the game started, not by a change made on the
+  screen since ("Game needs to be restarted").
+
 ## 0.8.0
 
 Every place goes through its own year, and what was left of features
