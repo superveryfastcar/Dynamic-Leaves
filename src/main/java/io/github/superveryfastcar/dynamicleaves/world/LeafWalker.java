@@ -12,12 +12,14 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -165,8 +167,13 @@ public final class LeafWalker {
     /** Chunks that were in reach but not ready when their turn came. */
     private final LongArrayList waiting = new LongArrayList();
 
-    /** Chunks in which a wrong block was noticed; they are looked at first in the next tick. */
-    private final LongOpenHashSet urgent = new LongOpenHashSet();
+    /**
+     * Chunks in which a wrong block was noticed, each with the index of the
+     * lowest section to look at: where the wrong block was noticed, or
+     * where an earlier tick stopped inside the chunk. They are looked at
+     * first in the next tick.
+     */
+    private final Long2IntOpenHashMap urgent = new Long2IntOpenHashMap();
 
     /** Spots under a bare block where fruit has appeared; it is taken away in the next tick. */
     private final LongArrayList fruitUnderBare = new LongArrayList();
@@ -217,6 +224,16 @@ public final class LeafWalker {
     private static final int ALL_LEAFY = 0;
     private static final int ALL_BARE = 1;
     private static final int MIXED = 2;
+
+    /**
+     * The delay of the trees of each column of the chunk being looked at
+     * ({@link LeafClock#shift}), by the column's place in the chunk, and
+     * whether it was worked out yet. It is the costly part of the rule and
+     * the same for every leaf of a column, so it is worked out once per
+     * column and chunk. Emptied at the start of each look at a chunk.
+     */
+    private final long[] columnShifts = new long[256];
+    private final boolean[] columnKnown = new boolean[256];
 
     /** Position holders, to make no garbage. */
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -414,7 +431,21 @@ public final class LeafWalker {
      */
     public static void noticed(ServerLevel level, BlockPos pos, BlockState state) {
         if (level.getServer().isSameThread() && fit(level, pos, state) != state) {
-            of(level).urgent.add(ChunkPos.asLong(pos));
+            of(level).markUrgent(ChunkPos.asLong(pos), Math.max(0, level.getSectionIndex(pos.getY())));
+        }
+    }
+
+    /**
+     * Has a chunk looked at first in the next tick, from a section on. A
+     * chunk that is waiting already keeps the lower of the two sections,
+     * so that nothing noticed in it is passed over.
+     *
+     * @param chunk   the chunk, as {@link ChunkPos#asLong}
+     * @param section the index of the lowest section to look at
+     */
+    private void markUrgent(long chunk, int section) {
+        if (section < urgent.getOrDefault(chunk, Integer.MAX_VALUE)) {
+            urgent.put(chunk, section);
         }
     }
 
@@ -463,28 +494,37 @@ public final class LeafWalker {
         long deadline = started + limits.nanosPerTick();
         changesLeft = limits.changesPerTick();
         int chunks = 0;
+        boolean stopped = false;
         if (!urgent.isEmpty()) {
-            // Few and small: a chunk or two around a twig that just grew. They go ahead of the queue.
-            long[] noticed = urgent.toLongArray();
-            urgent.clear();
+            // Few and small: a chunk or two around a twig that just grew.
+            // They go ahead of the queue, but within the same limits: they
+            // count as chunks looked at, and stop when the time is up.
+            long[] noticed = urgent.keySet().toLongArray();
             for (long pos : noticed) {
+                if (chunks >= limits.chunksPerTick() || chunks > 0 && System.nanoTime() >= deadline) {
+                    // The rest wait for the next tick. (The first chunk of a tick always gets its look, as in the queue below.)
+                    stopped = true;
+                    break;
+                }
+                int first = urgent.remove(pos);
                 ChunkHolder holder = inReach.get(pos);
                 LevelChunk chunk = holder == null ? null : holder.getTickingChunk();
                 if (chunk == null) {
                     continue;
                 }
-                long keptChunk = resumeChunk;
-                int keptSection = resumeSection;
-                resumeChunk = Long.MIN_VALUE;
-                if (!walkChunk(chunk, holder, limits.enabled(), Long.MAX_VALUE)) {
-                    // Out of swaps for this tick: the rest of it in the next.
-                    urgent.add(pos);
+                chunks++;
+                int next = walkChunk(chunk, holder, limits.enabled(), deadline, first);
+                if (next >= 0) {
+                    // A limit was reached inside it: the rest of it in the next tick, from where it stopped.
+                    markUrgent(pos, next);
+                    stopped = true;
+                    break;
                 }
-                resumeChunk = keptChunk;
-                resumeSection = keptSection;
             }
+            // The noticed chunks may have used up the time: then the queue waits for the next tick.
+            stopped |= chunks > 0 && System.nanoTime() >= deadline;
         }
-        while (!queue.isEmpty() && chunks < limits.chunksPerTick()) {
+        while (!stopped && !queue.isEmpty() && chunks < limits.chunksPerTick()) {
             long pos = queue.firstLong();
             ChunkHolder holder = inReach.get(pos);
             LevelChunk chunk = holder == null ? null : holder.getTickingChunk();
@@ -498,8 +538,12 @@ public final class LeafWalker {
                 continue;
             }
             chunks++;
-            boolean done = walkChunk(chunk, holder, limits.enabled(), deadline);
-            if (!done) {
+            int next = walkChunk(chunk, holder, limits.enabled(), deadline, resumeChunk == pos ? resumeSection : 0);
+            resumeChunk = Long.MIN_VALUE;
+            if (next >= 0) {
+                // A limit was reached inside it: on from there in the next tick.
+                resumeChunk = pos;
+                resumeSection = next;
                 break;
             }
             queue.dequeueLong();
@@ -550,11 +594,33 @@ public final class LeafWalker {
                 playerX[i] = at.x;
                 playerZ[i] = at.z;
             }
-            LongArrays.quickSort(all, (a, b) -> Long.compare(distance(a, playerX, playerZ), distance(b, playerX, playerZ)));
+            sortNearestFirst(all, playerX, playerZ);
         }
         for (long pos : all) {
             enqueue(pos);
         }
+    }
+
+    /**
+     * Puts chunks in order of their distance from the nearest player, the
+     * nearest first; chunks at the same distance in the order of their
+     * numbers. Each chunk's distance is worked out once, before the sort,
+     * and the sort moves plain numbers: with thousands of chunks and
+     * dozens of players, working distances out inside the sort's
+     * comparisons cost millions of steps in one tick. Public for the
+     * tests.
+     *
+     * @param chunks  the chunks, as {@link ChunkPos#asLong}; put in order in place
+     * @param playerX the chunk x of each player
+     * @param playerZ the chunk z of each player, in the same order
+     */
+    public static void sortNearestFirst(long[] chunks, int[] playerX, int[] playerZ) {
+        long[] distances = new long[chunks.length];
+        for (int i = 0; i < chunks.length; i++) {
+            distances[i] = distance(chunks[i], playerX, playerZ);
+        }
+        // Sorts both arrays together, by distance first and by the chunk's number second.
+        LongArrays.quickSort(distances, chunks);
     }
 
     /** How far a chunk is from the nearest player, as a number that only serves to compare. */
@@ -581,22 +647,22 @@ public final class LeafWalker {
     // ------------------------------------------------------------------
 
     /**
-     * Looks at a chunk and swaps what is wrong, as far as this tick's
-     * limits allow.
+     * Looks at a chunk from one of its sections on and swaps what is
+     * wrong, as far as this tick's limits allow.
      *
-     * @return true if the chunk is done, false if a limit was reached
-     *         inside it (the walker then goes on at the same section in
-     *         the next tick)
+     * @param first the index of the section to start at: 0 for the whole
+     *              chunk, more to go on where an earlier tick stopped
+     * @return -1 if the chunk is done, else the index of the section to
+     *         go on at in a later tick, because a limit was reached inside
+     *         the chunk
      */
-    private boolean walkChunk(LevelChunk chunk, @Nullable ChunkHolder holder, boolean enabled, long deadline) {
+    private int walkChunk(LevelChunk chunk, @Nullable ChunkHolder holder, boolean enabled, long deadline, int first) {
         LeafClock now = clock;
-        long pos = chunk.getPos().toLong();
-        int first = resumeChunk == pos ? resumeSection : 0;
-        resumeChunk = Long.MIN_VALUE;
         if (first == 0) {
             chunksLooked++;
         }
         boolean shedding = enabled && now != null && !now.allFull() && now.hasKinds();
+        Arrays.fill(columnKnown, false);
         LevelChunkSection[] sections = chunk.getSections();
         for (int index = first; index < sections.length; index++) {
             LevelChunkSection section = sections[index];
@@ -611,12 +677,11 @@ public final class LeafWalker {
             boolean finished = search(chunk, holder, section, chunk.getSectionYFromSectionIndex(index) << 4, now, shedding, places);
             if (!finished || System.nanoTime() >= deadline) {
                 // Out of swaps: this section again. Out of time: on with the next one.
-                resumeChunk = pos;
-                resumeSection = finished ? index + 1 : index;
-                return false;
+                int next = finished ? index + 1 : index;
+                return next < sections.length ? next : -1;
             }
         }
-        return true;
+        return -1;
     }
 
     /**
@@ -713,7 +778,9 @@ public final class LeafWalker {
                         }
                         moment = lastMoment;
                     }
-                    boolean wantBare = shedding && SpotRule.bare(now, true, block, moment, baseX + x, baseY + y, baseZ + z,
+                    // The delay of the column only counts while the place is in one of its two windows.
+                    long shift = shedding && moment != null && moment.changing() ? shiftOf(now, baseX, baseZ, x, z) : 0;
+                    boolean wantBare = shedding && SpotRule.bare(now, true, block, moment, shift, baseX + x, baseY + y, baseZ + z,
                             state.getValue(LeavesBlock.DISTANCE));
                     if (wantBare == isBare) {
                         continue;
@@ -728,6 +795,25 @@ public final class LeafWalker {
             }
         }
         return true;
+    }
+
+    /**
+     * The delay of the trees of one column of the chunk being looked at
+     * ({@link LeafClock#shift}), worked out the first time a leaf of the
+     * column asks.
+     *
+     * @param baseX the chunk's first block x
+     * @param baseZ the chunk's first block z
+     * @param x     the column's place in the chunk, 0 to 15
+     * @param z     the column's place in the chunk, 0 to 15
+     */
+    private long shiftOf(LeafClock now, int baseX, int baseZ, int x, int z) {
+        int column = x | z << 4;
+        if (!columnKnown[column]) {
+            columnShifts[column] = now.shift(baseX + x, baseZ + z);
+            columnKnown[column] = true;
+        }
+        return columnShifts[column];
     }
 
     // ------------------------------------------------------------------
@@ -907,8 +993,7 @@ public final class LeafWalker {
         clock = clockNow();
         long before = toBare + toLeaf;
         changesLeft = Integer.MAX_VALUE;
-        resumeChunk = Long.MIN_VALUE;
-        walkChunk(chunk, holder, bareBlocksNow(), Long.MAX_VALUE);
+        walkChunk(chunk, holder, bareBlocksNow(), Long.MAX_VALUE, 0);
         return (int) (toBare + toLeaf - before);
     }
 
@@ -922,8 +1007,8 @@ public final class LeafWalker {
      * to them; a chunk nobody has is swapped quietly and marked as
      * changed, so the game writes it when it unloads it.</p>
      *
-     * <p>The walker's own place in its round is kept, so that a sweep
-     * running beside it does not make it start a chunk again.</p>
+     * <p>The walker's own place in its round is left alone, so that a
+     * sweep running beside it does not make it start a chunk again.</p>
      *
      * @param chunk a loaded chunk
      * @return how many blocks were swapped
@@ -933,12 +1018,7 @@ public final class LeafWalker {
         clock = clockNow();
         long before = toBare + toLeaf;
         changesLeft = Integer.MAX_VALUE;
-        long keptChunk = resumeChunk;
-        int keptSection = resumeSection;
-        resumeChunk = Long.MIN_VALUE;
-        walkChunk(chunk, holder, bareBlocksNow(), Long.MAX_VALUE);
-        resumeChunk = keptChunk;
-        resumeSection = keptSection;
+        walkChunk(chunk, holder, bareBlocksNow(), Long.MAX_VALUE, 0);
         // Every swap has marked the chunk as changed already
         // (LevelChunk.setBlockState does), so nothing to do here.
         return (int) (toBare + toLeaf - before);
@@ -947,6 +1027,15 @@ public final class LeafWalker {
     /** How many chunks are still waiting for a look. */
     public int pending() {
         return queue.size() + waiting.size();
+    }
+
+    /**
+     * Where the walker looks at a chunk in which a wrong block was
+     * noticed: the index of the first section it will look at in the next
+     * tick, or -1 if the chunk is not waiting for such a look. For tests.
+     */
+    public int urgentFrom(ChunkPos pos) {
+        return urgent.getOrDefault(pos.toLong(), -1);
     }
 
     /** How many chunks are in reach. */

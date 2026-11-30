@@ -6,6 +6,7 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;
@@ -22,10 +23,23 @@ import net.minecraft.world.level.block.state.BlockState;
  * the tests ask it for single blocks.</p>
  *
  * <h2>One per thread</h2>
- * A worker keeps a position holder and a small memory of where the places
- * stand in their years, so that a question makes no garbage and looks a
- * biome up only once per small cube of blocks. That is why each thread has
- * its own ({@link #forThread}); a worker must not be shared between
+ * A worker keeps a position holder and small memories, so that a question
+ * makes no garbage and nothing is worked out twice that need not be:
+ * <ul>
+ *   <li>where the places stand in their years, so that a biome is looked
+ *       up only once per small cube of blocks;</li>
+ *   <li>the stage of each leaf block of the chunk section being drawn. A
+ *       leaf block's look depends on how many leaves its six neighbors
+ *       have, so while a section is built every leaf block is asked about
+ *       up to seven times: once for itself and once by each neighbor. Its
+ *       stage is worked out the first time and then remembered;</li>
+ *   <li>the delay of the trees of each column of that section
+ *       ({@link LeafClock#shift}), the costly part of a stage, which is the
+ *       same for every block of the column.</li>
+ * </ul>
+ * What is remembered holds for one clock and one world; a new step of the
+ * calendar or another world empties the memories. That is why each thread
+ * has its own ({@link #forThread}); a worker must not be shared between
  * threads.
  *
  * <h2>Each place its own year</h2>
@@ -56,7 +70,35 @@ public final class LeafLook implements Surround.LeafCover {
     private final boolean[] known = new boolean[MEMORY];
     private final LeafMoment[] moments = new LeafMoment[MEMORY];
 
-    /** What the memory of moments was filled from. It is emptied when either changes. */
+    /** How many leaf spots the memory of stages holds: one per block of a chunk section. */
+    private static final int SPOTS = 4096;
+
+    /**
+     * The memory of stages: which position and which block state each slot
+     * is about, and the stage worked out for them (no state: the slot is
+     * empty). Each block of a chunk section has a slot of its own, so
+     * within one section nothing pushes anything out. Only blocks of the
+     * section being drawn are kept: a neighbor just outside it is asked
+     * about once in this section and would only push out a block of it.
+     */
+    private final long[] spotPositions = new long[SPOTS];
+    private final BlockState[] spotStates = new BlockState[SPOTS];
+    private final LeafStage[] spotStages = new LeafStage[SPOTS];
+
+    /** How many columns the memory of delays holds: one per column of a chunk section. */
+    private static final int COLUMNS = 256;
+
+    /** The memory of delays: which column each slot is about, whether it holds an answer, and the delay ({@link LeafClock#shift}). */
+    private final long[] columns = new long[COLUMNS];
+    private final boolean[] columnKnown = new boolean[COLUMNS];
+    private final long[] columnShifts = new long[COLUMNS];
+
+    /** The chunk section of the block being drawn, in sections: the memories of stages and delays keep only its blocks. */
+    private int sectionX;
+    private int sectionY;
+    private int sectionZ;
+
+    /** What the memories were filled from. They are emptied when either changes. */
     private WeakReference<LevelReader> rememberedBiomes = new WeakReference<>(null);
     @Nullable
     private LeafClock rememberedClock;
@@ -92,6 +134,7 @@ public final class LeafLook implements Surround.LeafCover {
             return LeafStage.FULL;
         }
         begin(clock, biomes);
+        inSection(x, y, z);
         LeafStage stage = stageOf(state, x, y, z);
         end();
         return stage;
@@ -122,6 +165,7 @@ public final class LeafLook implements Surround.LeafCover {
         LeafStage stage = LeafStage.FULL;
         if (seasonal) {
             begin(clock, biomes);
+            inSection(x, y, z);
             stage = stageOf(state, x, y, z);
         }
         boolean plain = settings.shape() == LeafShape.PLAIN;
@@ -151,8 +195,30 @@ public final class LeafLook implements Surround.LeafCover {
         return stage.covers() ? Surround.COVERS : stage.bareBlock() ? Surround.NOTHING : Surround.LEAVES;
     }
 
-    /** The stage of a leaf block, between {@link #begin} and {@link #end}. */
+    /**
+     * The stage of a leaf block, between {@link #begin} and {@link #end}:
+     * from the memory of stages if the block was asked about before, at
+     * this moment and as this very block state, else worked out.
+     */
     private LeafStage stageOf(BlockState state, int x, int y, int z) {
+        boolean kept = x >> 4 == sectionX && y >> 4 == sectionY && z >> 4 == sectionZ;
+        int slot = (x & 15) | (z & 15) << 4 | (y & 15) << 8;
+        long pos = BlockPos.asLong(x, y, z);
+        // Block states are made once and shared, so the same state is the same object.
+        if (kept && spotStates[slot] == state && spotPositions[slot] == pos) {
+            return spotStages[slot];
+        }
+        LeafStage stage = workOut(state, x, y, z);
+        if (kept) {
+            spotPositions[slot] = pos;
+            spotStates[slot] = state;
+            spotStages[slot] = stage;
+        }
+        return stage;
+    }
+
+    /** Works out the stage of a leaf block, between {@link #begin} and {@link #end}. */
+    private LeafStage workOut(BlockState state, int x, int y, int z) {
         LeafSchedule schedule = clock.schedule(state.getBlock());
         if (schedule == null) {
             return LeafStage.FULL;
@@ -161,19 +227,51 @@ public final class LeafLook implements Surround.LeafCover {
         if (moment == null || moment.full()) {
             return LeafStage.FULL;
         }
-        return clock.stage(moment, schedule, x, y, z, Surround.depth(state));
+        // The delay of the column only counts in the two windows; elsewhere the stage does not read it.
+        long shift = moment.changing() ? shiftAt(x, z) : 0;
+        return clock.stage(moment, schedule, shift, x, y, z, Surround.depth(state));
     }
 
-    /** Takes up a question, and empties the memory of moments if it is about another world or another moment. */
+    /**
+     * The delay of the trees of a column ({@link LeafClock#shift}), from
+     * the memory of delays for a column of the section being drawn.
+     */
+    private long shiftAt(int x, int z) {
+        if (x >> 4 != sectionX || z >> 4 != sectionZ) {
+            return clock.shift(x, z);
+        }
+        int slot = (x & 15) | (z & 15) << 4;
+        long column = (long) x << 32 | (z & 0xFFFF_FFFFL);
+        if (columnKnown[slot] && columns[slot] == column) {
+            return columnShifts[slot];
+        }
+        long shift = clock.shift(x, z);
+        columns[slot] = column;
+        columnKnown[slot] = true;
+        columnShifts[slot] = shift;
+        return shift;
+    }
+
+    /** Notes the chunk section of the block being drawn: the memories keep the blocks and columns of this section. */
+    private void inSection(int x, int y, int z) {
+        sectionX = x >> 4;
+        sectionY = y >> 4;
+        sectionZ = z >> 4;
+    }
+
+    /** Takes up a question, and empties the memories if it is about another world or another moment. */
     private void begin(LeafClock clock, LevelReader biomes) {
         this.clock = clock;
         this.biomes = biomes;
         // Compared by identity: a new moment is a new clock object. Emptying
-        // the memory at every step of the calendar also keeps it from going
-        // stale when a server changes which biomes have a winter.
+        // the memories at every step of the calendar also keeps them from
+        // going stale when a server changes which biomes have a winter.
         if (rememberedClock != clock || rememberedBiomes.get() != biomes) {
-            java.util.Arrays.fill(known, false);
-            java.util.Arrays.fill(moments, null);
+            Arrays.fill(known, false);
+            Arrays.fill(moments, null);
+            Arrays.fill(spotStates, null);
+            Arrays.fill(spotStages, null);
+            Arrays.fill(columnKnown, false);
             rememberedClock = clock;
             rememberedBiomes = new WeakReference<>(biomes);
         }

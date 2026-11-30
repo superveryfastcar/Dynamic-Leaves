@@ -344,6 +344,30 @@ public final class LeafClock {
      * @return the stage
      */
     public LeafStage stage(LeafMoment moment, LeafSchedule schedule, int x, int y, int z, int depth) {
+        return stage(moment, schedule, moment.changing() ? shift(x, z) : 0, x, y, z, depth);
+    }
+
+    /**
+     * What a leaf spot shows at this step, with the delay of its column
+     * worked out already: the same answer as
+     * {@link #stage(LeafMoment, LeafSchedule, int, int, int, int)}. For
+     * callers that ask about many spots of one column, such as the leaf
+     * model building a chunk section and the walker looking at one: the
+     * delay is the costly part of the rule, and it is the same for every
+     * spot of the column.
+     *
+     * @param moment   where the spot's place stands in its year
+     * @param schedule the schedule of the spot's kind of leaves
+     * @param shift    {@link #shift} of the spot's column; only read while
+     *                 the place is in one of its two windows
+     *                 ({@link LeafMoment#changing}), so 0 will do outside them
+     * @param x        the leaf block's position
+     * @param y        the leaf block's position
+     * @param z        the leaf block's position
+     * @param depth    the supply number Dynamic Trees keeps for the leaf block
+     * @return the stage
+     */
+    public LeafStage stage(LeafMoment moment, LeafSchedule schedule, long shift, int x, int y, int z, int depth) {
         switch (moment.phase()) {
             case FULL:
                 return LeafStage.FULL;
@@ -351,7 +375,7 @@ public final class LeafClock {
                 return LeafStage.BARE;
             case FALL: {
                 long window = moment.window();
-                long begin = begin(schedule, x, z);
+                long begin = begin(schedule, shift);
                 long span = span(begin, window);
                 long since = moment.into() - Math.min(begin, window - span);
                 if (since <= 0) {
@@ -374,7 +398,7 @@ public final class LeafClock {
             case RETURN:
             default: {
                 long window = moment.window();
-                long begin = begin(schedule, x, z);
+                long begin = begin(schedule, shift);
                 long span = span(begin, window);
                 long since = moment.into() - Math.min(begin, window - span);
                 if (since < 0) {
@@ -399,12 +423,30 @@ public final class LeafClock {
     }
 
     /**
+     * How many units the trees of a column start after their kind does:
+     * the delay of the place, from a smooth pattern over the map
+     * ({@link SeasonSettings#shiftDays}, {@link SeasonSettings#shiftPatch}).
+     * It is the same for every spot of the column and every kind of
+     * leaves, so a caller that asks about many spots of one column can
+     * work it out once and hand it to
+     * {@link #stage(LeafMoment, LeafSchedule, long, int, int, int, int)}.
+     *
+     * @param x the column's x
+     * @param z the column's z
+     * @return 0 to the longest delay, in units
+     */
+    public long shift(int x, int z) {
+        return shiftSpan == 0 ? 0 : PosHash.smooth(SHIFT_SALT, x, z, settings.shiftPatch()) * shiftSpan / 255;
+    }
+
+    /**
      * How many units after its window opened the tree at a place wants to
      * start: the start of its kind plus the delay of the place.
+     *
+     * @param shift the delay of the place, {@link #shift}
      */
-    private long begin(LeafSchedule schedule, int x, int z) {
-        long delay = shiftSpan == 0 ? 0 : PosHash.smooth(SHIFT_SALT, x, z, settings.shiftPatch()) * shiftSpan / 255;
-        return units(schedule.startDay()) + delay;
+    private long begin(LeafSchedule schedule, long shift) {
+        return units(schedule.startDay()) + shift;
     }
 
     /**

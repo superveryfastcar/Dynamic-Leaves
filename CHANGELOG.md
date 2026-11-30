@@ -3,6 +3,53 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.8.1
+
+Fixes from the code review of 2026-11-29. Nothing changes in how the
+trees look or when their leaves fall.
+
+- **The leaf model works each leaf block out once per section.** A leaf
+  block's look depends on how many leaves its six neighbors have, so
+  while a chunk section was built every leaf block's stage was worked out
+  up to seven times, each time with the costly delay of its column. The
+  stage of each leaf block of the section, and the delay of each column,
+  are now remembered while the section is built. The server's walker
+  works the delay of a column out once per chunk too.
+- **Noticed leaf blocks keep to the walker's limits.** A chunk in which a
+  bare block noticed a new leaf block was looked at with no time limit,
+  outside the count of chunks per tick, and from its bottom again in
+  every tick. It now counts like every other chunk, stops when the
+  tick's time is up, starts at the section where the leaf block was
+  noticed, and goes on where it stopped.
+- **The walker's round starts faster with many players.** Putting the
+  chunks in reach in order, nearest to a player first, worked every
+  chunk's distance out anew in each comparison: tens of milliseconds in
+  one tick, four times a day, on a server with 30 players. Each distance
+  is now worked out once.
+- **Faster resource loading with large leaf pictures.** The pixels of a
+  leaf texture were sorted seven times per texture, as boxed numbers. The
+  order is now worked out once per texture and shared by all its
+  pictures, and plain numbers are sorted. The pictures are the same to
+  the last pixel; this only matters for packs with large textures.
+- **`/dynamicleaves restore` no longer freezes a big world.** It began
+  with a save that wrote every chunk at once on the server's thread,
+  then loaded the chunks one by one, waiting for each. Now the worlds
+  hand their changed chunks to the game's chunk worker as at one of the
+  game's own saves, the sweep waits for that without holding up the
+  server, the chunk worker reads each chunk's data off the server's
+  thread, and only the finished chunks whose data names a bare block are
+  loaded, held with a ticket of their own until they are swept. Nothing
+  in a tick waits for the disk. A chunk that does not come within a
+  minute is left as it is and counted in the last message.
+- A comment said that a player without Dynamic Leaves could join a world
+  that has it. They cannot: the bare blocks are blocks of the mod.
+- 6 new game tests (79 in all): the leaf model's memories against stages
+  worked out afresh, in any order; the walker's order of chunks against
+  a plain sort; noticed leaf blocks within the limits; the new picture
+  sort against the old one; how the sweep knows a chunk with bare blocks
+  by its data; and a whole sweep over a chunk nobody holds, from disk and
+  back, without making new land.
+
 ## 0.8.0
 
 Every place goes through its own year, and what was left of features

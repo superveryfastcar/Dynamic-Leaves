@@ -25,10 +25,16 @@ public final class DynamicLeavesNetwork {
     /**
      * Called once during game start-up.
      *
-     * <p>The message is registered as <em>optional</em>: a player without
-     * Dynamic Leaves can still join a world that has it, and a player with Dynamic Leaves
-     * can join a server without it. That player gets no message and draws
-     * the leaves by the rules in their own settings file.</p>
+     * <p>The message is registered as <em>optional</em> so that a player
+     * with Dynamic Leaves can join a server without it. That player gets no
+     * message and draws the leaves by the rules in their own settings
+     * file.</p>
+     *
+     * <p>The other way round does not work, and the message being optional
+     * does not change that: Dynamic Leaves adds blocks of its own (the bare
+     * branch blocks), and NeoForge turns away a player whose game lacks
+     * blocks the server has. A player without Dynamic Leaves cannot join a
+     * world that has it.</p>
      */
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION).optional();
@@ -54,7 +60,7 @@ public final class DynamicLeavesNetwork {
 
     /** Sends the world's rules to one player. Done when they join. */
     public static void sendTo(ServerPlayer player) {
-        // A player without this mod has no use for the message and is simply left out.
+        // Every player who got in has Dynamic Leaves (see register), so this is only a safeguard against sending to a game that cannot read the message.
         if (player.connection.hasChannel(LeafCalendarPayload.TYPE)) {
             PacketDistributor.sendToPlayer(player, new LeafCalendarPayload(LeafCalendar.serverSettings()));
         }

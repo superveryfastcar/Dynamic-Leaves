@@ -22,9 +22,9 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.Restore;
-import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons.Factor;
+import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.seasons.api.PlaceYear;
 import io.github.superveryfastcar.seasons.api.PlaceYears;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
@@ -33,12 +33,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSource;
@@ -46,20 +54,29 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.QuartPos;
-import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkType;
+import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -95,8 +112,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       a bare crown back into leaves and marks the chunk to be written
  *       again; the command starts it, says how far it is, refuses to
  *       have the bare blocks switched back on while it runs, and stops
- *       it; and a region file's table of contents, written by hand here,
- *       names the chunks the sweep will visit and no others.</li>
+ *       it; a region file's table of contents, written by hand here,
+ *       names the chunks the sweep will visit and no others; the sweep
+ *       tells a chunk with bare blocks by its data alone; and a whole
+ *       sweep restores a chunk nobody holds, from disk and back, without
+ *       making new land around it.</li>
  *   <li><b>Other mods</b>: the leaf calendar knows when leaves drift down
  *       in a player's game, and the link to Distant Horizons sleeps while
  *       that mod is not installed.</li>
@@ -1196,6 +1216,210 @@ public final class TreeYearGameTests {
     /** Whether a pair of numbers read from a region's name is the pair expected. */
     private static boolean sameInts(@Nullable int[] found, int x, int z) {
         return found != null && found.length == 2 && found[0] == x && found[1] == z;
+    }
+
+    /**
+     * The sweep tells a chunk with bare blocks from one without by the
+     * chunk's data alone, without loading it: by the names in the lists of
+     * block states its sections keep. Held against chunk data made by
+     * hand, and against the data the game itself writes for a chunk with
+     * a bare block in it.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year")
+    public static void theSweepKnowsBareBlocksByTheirNames(GameTestHelper helper) {
+        Set<String> names = Restore.bareNames();
+        check(names.size() == Twins.bareBlocks().size(), "every bare block has its name: " + names.size() + " of " + Twins.bareBlocks().size());
+        check(names.contains("dynamicleaves:bare_oak_leaves") && !names.contains("dynamictrees:oak_leaves"),
+                "the names are the bare blocks' and not the leaves': " + names);
+
+        // By hand: sections with their lists of states, the way the game writes them.
+        CompoundTag chunk = new CompoundTag();
+        ListTag sections = new ListTag();
+        sections.add(section("minecraft:air", "minecraft:stone"));
+        sections.add(section("minecraft:air", "dynamictrees:oak_leaves", "dynamictrees:oak_branch"));
+        // A section of nothing but air is written without a list.
+        CompoundTag empty = new CompoundTag();
+        empty.putByte("Y", (byte) 4);
+        sections.add(empty);
+        chunk.put("sections", sections);
+        check(!Restore.holdsBareBlocks(chunk, names), "a chunk with leaves and no bare block holds none");
+        check(!Restore.holdsBareBlocks(new CompoundTag(), names), "a chunk without sections holds none");
+        sections.add(section("minecraft:air", "dynamicleaves:bare_birch_leaves"));
+        check(Restore.holdsBareBlocks(chunk, names), "a bare block in any section is found");
+        check(!Restore.holdsBareBlocks(chunk, Set.of()), "and only the names asked for count");
+
+        // As the game writes it.
+        ServerLevel level = helper.getLevel();
+        Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
+        BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 2), Twins.bareOf(oak));
+        BlockPos pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlock(pos, bare, 2 | 16);
+        try {
+            CompoundTag written = ChunkSerializer.write(level, level.getChunkAt(pos));
+            check(ChunkSerializer.getChunkTypeFromTag(written) == ChunkType.LEVELCHUNK, "the game writes the test's chunk as a finished one");
+            check(Restore.holdsBareBlocks(written, names), "and the data it writes names the bare block in it");
+        } finally {
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
+        }
+        helper.succeed();
+    }
+
+    /** A section of chunk data as the game writes it, with only its list of block states. */
+    private static CompoundTag section(String... blocks) {
+        ListTag palette = new ListTag();
+        for (String block : blocks) {
+            CompoundTag entry = new CompoundTag();
+            entry.putString("Name", block);
+            palette.add(entry);
+        }
+        CompoundTag states = new CompoundTag();
+        states.put("palette", palette);
+        CompoundTag section = new CompoundTag();
+        section.putByte("Y", (byte) 0);
+        section.put("block_states", states);
+        return section;
+    }
+
+    /** Holds the far chunk of {@link #theSweepRestoresAChunkFromDisk} while bare blocks are put into it. */
+    private static final TicketType<ChunkPos> TEST_TICKET = TicketType.create("dynamicleaves_test", Comparator.comparingLong(ChunkPos::toLong));
+
+    /** The last thing the sweep says, with how many chunks it looked at and how many blocks it restored. */
+    private static final Pattern RESTORED = Pattern.compile("Leaves restored: (\\d+) chunks looked at, (\\d+) bare blocks");
+
+    /**
+     * The whole sweep on a chunk that nobody holds, from disk and back.
+     * Bare blocks are put into a chunk far from everything, the chunk is
+     * let go and written with them, and the sweep finds it in its region
+     * file, reads its data, loads it, turns the bare blocks back into
+     * leaves and lets it go again. The data the game then has for the
+     * chunk names leaves and no bare block, and the half-made chunks
+     * around it are still half-made: the sweep made no land.
+     *
+     * <p>In a batch of its own: the sweep goes over the whole test world,
+     * and would turn the bare blocks of other tests back into leaves.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore", timeoutTicks = 6000)
+    public static void theSweepRestoresAChunkFromDisk(GameTestHelper helper) {
+        check(!Restore.isRunning(), "no restore is running to begin with");
+        ServerLevel level = helper.getLevel();
+        ServerChunkCache source = level.getChunkSource();
+        ChunkPos here = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        ChunkPos far = new ChunkPos(here.x + 64, here.z + 64);
+        Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
+        BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
+        // Load the chunk, hold it, put the bare blocks in quietly (no neighbor reacts), and let it go.
+        source.addRegionTicket(TEST_TICKET, far, 0, far);
+        try {
+            LevelChunk chunk = level.getChunk(far.x, far.z);
+            for (int i = 0; i < 6; i++) {
+                BlockPos spot = new BlockPos(far.getMinBlockX() + 2 + 2 * i, level.getMinBuildHeight() + 30 + i, far.getMinBlockZ() + 5);
+                level.setBlock(spot, bare, 2 | 16);
+                check(chunk.getBlockState(spot) == bare, "a bare block is put into the far chunk at " + spot);
+            }
+        } finally {
+            source.removeRegionTicket(TEST_TICKET, far, 0, far);
+        }
+        Set<String> names = Restore.bareNames();
+        readUntil(helper, level, far, 1200, "the far chunk to be let go and written with its bare blocks",
+                data -> Restore.holdsBareBlocks(data, names), written -> {
+                    check(ChunkSerializer.getChunkTypeFromTag(written) == ChunkType.LEVELCHUNK, "the far chunk was written as a finished chunk");
+                    List<String> said = new ArrayList<>();
+                    long started = System.nanoTime();
+                    check(Restore.start(level.getServer(), said::add, Restore.MAX_CHUNKS_PER_TICK), "the sweep starts");
+                    awaitThen(helper, 4000, "the sweep to end", () -> !Restore.isRunning(),
+                            () -> afterTheSweep(helper, level, far, names, said, System.nanoTime() - started));
+                });
+    }
+
+    /** The part of {@link #theSweepRestoresAChunkFromDisk} after the sweep has ended. */
+    private static void afterTheSweep(GameTestHelper helper, ServerLevel level, ChunkPos far, Set<String> names, List<String> said, long nanos) {
+        String last = said.isEmpty() ? "" : said.get(said.size() - 1);
+        Matcher end = RESTORED.matcher(last);
+        check(end.find(), "the sweep says what it did at the end: " + last);
+        long chunks = Long.parseLong(end.group(1));
+        long blocks = Long.parseLong(end.group(2));
+        check(chunks >= 1 && blocks >= 6, "it looked at chunks and restored the far chunk's six bare blocks: " + last);
+        readUntil(helper, level, far, 1200, "the far chunk to be let go and written without bare blocks",
+                data -> !Restore.holdsBareBlocks(data, names), restored -> {
+                    check(ChunkSerializer.getChunkTypeFromTag(restored) == ChunkType.LEVELCHUNK, "the far chunk is still a finished chunk");
+                    check(paletteNames(restored).contains("dynamictrees:oak_leaves"), "and holds oak leaves where its bare blocks were");
+                    // No new land: the chunks around the far one were made only half, for its sake, and the sweep left them so.
+                    List<CompletableFuture<Optional<CompoundTag>>> around = new ArrayList<>();
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            if (dx != 0 || dz != 0) {
+                                around.add(level.getChunkSource().chunkMap.read(new ChunkPos(far.x + dx, far.z + dz)));
+                            }
+                        }
+                    }
+                    awaitThen(helper, 600, "the data of the chunks around the far one", () -> around.stream().allMatch(CompletableFuture::isDone), () -> {
+                        for (CompletableFuture<Optional<CompoundTag>> reading : around) {
+                            CompoundTag data = reading.join().orElse(null);
+                            check(data == null || ChunkSerializer.getChunkTypeFromTag(data) != ChunkType.LEVELCHUNK,
+                                    "a chunk next to the far one is not made into a finished chunk by the sweep");
+                        }
+                        DynamicLeaves.LOGGER.info("Dynamic Leaves test: the sweep looked at {} chunks and restored {} blocks in {} ms",
+                                chunks, blocks, nanos / 1_000_000L);
+                        helper.succeed();
+                    });
+                });
+    }
+
+    /** The names of all block states a chunk's data lists, over all its sections. */
+    private static Set<String> paletteNames(CompoundTag chunk) {
+        Set<String> found = new HashSet<>();
+        ListTag sections = chunk.getList("sections", Tag.TAG_COMPOUND);
+        for (int i = 0; i < sections.size(); i++) {
+            ListTag palette = sections.getCompound(i).getCompound("block_states").getList("palette", Tag.TAG_COMPOUND);
+            for (int j = 0; j < palette.size(); j++) {
+                found.add(palette.getCompound(j).getString("Name"));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Reads a chunk's data the way the game reads it to load the chunk,
+     * again and again, until the game no longer holds the chunk and the
+     * data is as wanted; then runs a later part of the test with it.
+     * (Between the game letting go of a chunk and handing it to be written
+     * a tick or two may pass, so one reading would not do.)
+     */
+    private static void readUntil(GameTestHelper helper, ServerLevel level, ChunkPos pos, int ticksLeft, String what,
+                                  Predicate<CompoundTag> wanted, Consumer<CompoundTag> part) {
+        CompletableFuture<Optional<CompoundTag>> reading = level.getChunkSource().chunkMap.read(pos);
+        awaitThen(helper, ticksLeft, what, reading::isDone, () -> {
+            CompoundTag data = reading.join().orElse(null);
+            boolean letGo = level.getChunkSource().chunkMap.getVisibleChunkIfPresent(pos.toLong()) == null;
+            if (letGo && data != null && wanted.test(data)) {
+                part.accept(data);
+                return;
+            }
+            check(ticksLeft > 0, "waited too long for " + what);
+            readUntil(helper, level, pos, ticksLeft - 1, what, wanted, part);
+        });
+    }
+
+    /**
+     * Runs a later part of a test once a condition holds, looking once a
+     * tick. If the condition does not come to hold in time, or the part
+     * fails, a running sweep is stopped, so that no later test finds one,
+     * and the test fails.
+     */
+    private static void awaitThen(GameTestHelper helper, int ticksLeft, String what, BooleanSupplier condition, Runnable part) {
+        helper.runAfterDelay(1, () -> {
+            try {
+                if (condition.getAsBoolean()) {
+                    part.run();
+                } else {
+                    check(ticksLeft > 0, "waited too long for " + what);
+                    awaitThen(helper, ticksLeft - 1, what, condition, part);
+                }
+            } catch (RuntimeException | Error failed) {
+                Restore.stop();
+                throw failed;
+            }
+        });
     }
 
     /** The leaf calendar knows when leaves are falling, which is when leaves drift down in a player's game. */

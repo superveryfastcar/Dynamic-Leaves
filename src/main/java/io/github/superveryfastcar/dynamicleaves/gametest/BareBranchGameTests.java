@@ -25,17 +25,23 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
+import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.SpotRule;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -71,12 +77,15 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *   <li><b>The blocks</b>: every plain kind of leaves has a bare block,
  *       the two know each other, and a bare block is next to nothing for
  *       the game: no collision, no shade, no drops.</li>
- *   <li><b>The rule</b> for one spot, as arithmetic.</li>
+ *   <li><b>The rule</b> for one spot, as arithmetic; the leaf model's
+ *       memories, which must always give what is worked out afresh; and
+ *       the order in which the walker goes through the chunks.</li>
  *   <li><b>Real trees</b>: an oak goes bare and gets its leaves back with
  *       nothing lost, Dynamic Trees holds a bare crown exactly as it holds
  *       a crown in leaf, the ground under it is as bright as open land, a
  *       tree grows bare in winter, a bare tree that is cut down drops no
- *       leaves, and the walker that swaps the blocks keeps to its limits.</li>
+ *       leaves, and the walker that swaps the blocks keeps to its limits,
+ *       also for leaf blocks it was told about.</li>
  * </ol>
  *
  * <h2>How the season is set</h2>
@@ -523,12 +532,181 @@ public final class BareBranchGameTests {
                 boolean bare = SpotRule.bare(clock, true, oak, moment, x, y, z, depth);
                 check(bare == clock.stage(moment, schedule, x, y, z, depth).bareBlock(), "the rule is the stage of the spot, at step " + step);
                 check(bare == SpotRule.bare(clock, true, bareOak, moment, x, y, z, depth), "the same for both blocks, at step " + step);
+                // The walker and the leaf model work the delay of a column out once and hand it on; that must change nothing.
+                long shift = moment.changing() ? clock.shift(x, z) : 0;
+                check(bare == SpotRule.bare(clock, true, oak, moment, shift, x, y, z, depth),
+                        "the same with the delay of the column handed in, at step " + step);
+                check(clock.stage(moment, schedule, shift, x, y, z, depth) == clock.stage(moment, schedule, x, y, z, depth),
+                        "and the same stage, at step " + step);
                 turns += bare != before ? 1 : 0;
                 before = bare;
             }
             check(turns == 2 && !before, "a spot goes bare once and gets its leaf back once a year, spot " + number + ": " + turns + " turns");
         }
         helper.succeed();
+    }
+
+    /**
+     * The leaf model remembers the stage of each leaf block of the chunk
+     * section it draws, and the delay of each column ({@link LeafLook}).
+     * What it remembers must always be what it would work out afresh:
+     * through autumn and spring, for spots asked about in any order and on
+     * both sides of section borders, for different leaf blocks asked about
+     * at one spot, and for the recipes of a whole crown, where every leaf
+     * block also asks about its neighbors.
+     *
+     * <p>Everything happens within one tick, so the walker never touches
+     * the tree, and the tree is gone again before any other test of the
+     * batch goes on.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_rules")
+    public static void theLeafModelRemembersRightly(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafLook look = LeafLook.forThread();
+        Block oak = block("dynamictrees:oak_leaves");
+        Block birch = block("dynamictrees:birch_leaves");
+        // Three leaf blocks for every spot: two kinds, and two depths in the crown.
+        BlockState[] states = {
+                oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 1),
+                birch.defaultBlockState().setValue(LeavesBlock.DISTANCE, 4),
+                oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 6)};
+        // A box of spots around a corner where eight chunk sections meet.
+        BlockPos origin = helper.absolutePos(new BlockPos(3, 1, 3));
+        int cornerX = (origin.getX() >> 4 << 4) + 16;
+        int cornerY = (origin.getY() >> 4 << 4) + 16;
+        int cornerZ = (origin.getZ() >> 4 << 4) + 16;
+        List<BlockPos> box = new ArrayList<>();
+        for (int dx = -4; dx < 4; dx++) {
+            for (int dy = -3; dy < 3; dy++) {
+                for (int dz = -4; dz < 4; dz++) {
+                    box.add(new BlockPos(cornerX + dx, cornerY + dy, cornerZ + dz));
+                }
+            }
+        }
+        long year = LeafCalendarGameTests.stepsPerYear(RULES, YEAR);
+        long[][] windows = {
+                {LeafCalendarGameTests.stepOn(RULES, YEAR, Season.AUTUMN, 4), LeafCalendarGameTests.stepOn(RULES, YEAR, Season.WINTER, 1)},
+                {LeafCalendarGameTests.stepOn(RULES, YEAR, Season.WINTER, 13), LeafCalendarGameTests.stepOn(RULES, YEAR, Season.SPRING, 9) + year}};
+
+        // Single spots, every spot with every block, in a new scrambled order at every step.
+        Random random = new Random(9L);
+        List<int[]> questions = new ArrayList<>();
+        for (int spot = 0; spot < box.size(); spot++) {
+            for (int kind = 0; kind < states.length; kind++) {
+                questions.add(new int[] {spot, kind});
+            }
+        }
+        EnumSet<LeafStage> seen = EnumSet.noneOf(LeafStage.class);
+        int spotSteps = 0;
+        for (long[] window : windows) {
+            for (long step = window[0]; step <= window[1]; step++, spotSteps++) {
+                // A new clock is a new moment: the leaf model starts with empty memories.
+                LeafClock clock = LeafClock.of(RULES, YEAR, step);
+                Collections.shuffle(questions, random);
+                for (int[] question : questions) {
+                    BlockPos spot = box.get(question[0]);
+                    BlockState state = states[question[1]];
+                    LeafStage remembered = look.stage(clock, level, state, spot.getX(), spot.getY(), spot.getZ());
+                    LeafStage afresh = afresh(clock, level, state, spot);
+                    check(remembered == afresh, "the leaf model gives the stage worked out afresh: " + remembered + " for " + afresh
+                            + ", " + state + " at " + spot + ", step " + step);
+                    seen.add(afresh);
+                }
+            }
+        }
+        check(seen.size() >= 6, "the spots went through most stages, so the memories were tried on all of them: " + seen);
+
+        // A whole crown: recipes asked for front to back, back to front, and each with memories of its own.
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        try {
+            List<BlockPos> spots = new ArrayList<>(settle(tree).keySet());
+            List<BlockPos> backwards = new ArrayList<>(spots);
+            Collections.reverse(backwards);
+            int count = spots.size();
+            int steps = 0;
+            for (long[] window : windows) {
+                for (long step = window[0]; step <= window[1]; step += 3) {
+                    int[] forward = recipes(look, LeafClock.of(RULES, YEAR, step), level, spots);
+                    int[] backward = recipes(look, LeafClock.of(RULES, YEAR, step), level, backwards);
+                    for (int i = 0; i < count; i++) {
+                        BlockPos spot = spots.get(i);
+                        // A clock of its own for every spot: the leaf model starts each with empty memories.
+                        int alone = look.recipe(ShapeSettings.DEFAULT, LeafClock.of(RULES, YEAR, step), level, level, spot, level.getBlockState(spot));
+                        check(forward[i] == alone && backward[count - 1 - i] == alone,
+                                "the recipe does not depend on what was asked before, at " + spot + ", step " + step);
+                    }
+                    steps++;
+                }
+            }
+            DynamicLeaves.LOGGER.info("Dynamic Leaves test: the leaf model remembered rightly for {} spots over {} steps and for the {} spots of an oak over {} steps",
+                    box.size() * states.length, spotSteps, count, steps);
+        } finally {
+            tree.remove();
+        }
+        helper.succeed();
+    }
+
+    /** The stage of a leaf block worked out from the leaf calendar alone, without the leaf model and its memories. */
+    private static LeafStage afresh(LeafClock clock, ServerLevel level, BlockState state, BlockPos spot) {
+        LeafSchedule schedule = clock.schedule(state.getBlock());
+        LeafMoment moment = clock.moment(level.getNoiseBiome(spot.getX() >> 2, spot.getY() >> 2, spot.getZ() >> 2).value());
+        if (clock.allFull() || schedule == null || moment == null || moment.full()) {
+            return LeafStage.FULL;
+        }
+        return clock.stage(moment, schedule, spot.getX(), spot.getY(), spot.getZ(), Surround.depth(state));
+    }
+
+    /**
+     * The walker starts each round with the chunks nearest to a player:
+     * in the order of their distance from the nearest player, chunks at
+     * the same distance by their numbers. Held against a plain sort that
+     * works the distances out as it compares, as the walker did before
+     * 0.8.1, with many players and many chunks at equal distances.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_rules")
+    public static void theNearestChunksComeFirst(GameTestHelper helper) {
+        Random random = new Random(3L);
+        for (int round = 0; round < 60; round++) {
+            int players = 1 + random.nextInt(round % 10 == 0 ? 40 : 5);
+            int[] playerX = new int[players];
+            int[] playerZ = new int[players];
+            for (int i = 0; i < players; i++) {
+                playerX[i] = random.nextInt(61) - 30;
+                playerZ[i] = random.nextInt(61) - 30;
+            }
+            LongOpenHashSet distinct = new LongOpenHashSet();
+            int wanted = random.nextInt(600);
+            while (distinct.size() < wanted) {
+                distinct.add(ChunkPos.asLong(random.nextInt(81) - 40, random.nextInt(81) - 40));
+            }
+            long[] chunks = distinct.toLongArray();
+            Long[] expected = new Long[chunks.length];
+            for (int i = 0; i < chunks.length; i++) {
+                expected[i] = chunks[i];
+            }
+            Arrays.sort(expected, (a, b) -> {
+                int byDistance = Long.compare(nearest(a, playerX, playerZ), nearest(b, playerX, playerZ));
+                return byDistance != 0 ? byDistance : Long.compare(a, b);
+            });
+            LeafWalker.sortNearestFirst(chunks, playerX, playerZ);
+            for (int i = 0; i < chunks.length; i++) {
+                check(chunks[i] == expected[i], "round " + round + ": chunk " + i + " of " + chunks.length + " is "
+                        + new ChunkPos(chunks[i]) + ", the plain sort puts " + new ChunkPos(expected[i]) + " there");
+            }
+        }
+        LeafWalker.sortNearestFirst(new long[0], new int[] {0}, new int[] {0});
+        helper.succeed();
+    }
+
+    /** How far a chunk is from the nearest of the players, squared, worked out the plain way. */
+    private static long nearest(long chunk, int[] playerX, int[] playerZ) {
+        long best = Long.MAX_VALUE;
+        for (int i = 0; i < playerX.length; i++) {
+            long dx = ChunkPos.getX(chunk) - playerX[i];
+            long dz = ChunkPos.getZ(chunk) - playerZ[i];
+            best = Math.min(best, dx * dx + dz * dz);
+        }
+        return best;
     }
 
     // ------------------------------------------------------------------
@@ -1027,6 +1205,168 @@ public final class BareBranchGameTests {
             DynamicLeaves.LOGGER.info("Dynamic Leaves test: with a limit of {} swaps per tick the walker took {} ticks to make {} leaf blocks bare and {} ticks to bring them back",
                     limit, ticks[0], summer.size(), ticks[1]);
             tidy(tree);
+        });
+    }
+
+    /** The limit of swaps per tick in {@link #noticedLeavesKeepToTheLimits}. */
+    private static final int URGENT_LIMIT = 4;
+
+    /**
+     * Leaf blocks put into a bare crown are noticed, and their chunk is
+     * looked at ahead of the walker's round. That look keeps to the same
+     * limit of swaps per tick as the rest of the walker's work; it starts
+     * at the lowest section where a leaf block was noticed, not at the
+     * bottom of the chunk; and where the limit stops it, it goes on in the
+     * next tick from the section it stopped in.
+     *
+     * <p>In a batch of its own, because it changes the walker's settings
+     * and waits for the walker to run out of work.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_urgent", skyAccess = true, timeoutTicks = 900)
+    public static void noticedLeavesKeepToTheLimits(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafWalker walker = LeafWalker.of(level);
+        LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        try {
+            Map<BlockPos, BlockState> summer = settle(tree);
+            LeafWalker.fixClock(clockOn(Season.WINTER, 3));
+            check(walk(level, summer.keySet()) == summer.size(), "the oak goes bare");
+            LeafWalker.setSettings(new WalkSettings(true, 64, URGENT_LIMIT, 50.0));
+        } catch (RuntimeException | Error failed) {
+            tidy(tree);
+            throw failed;
+        }
+        // The new clock and the new settings start a round over every chunk
+        // in reach. Its end is waited for, so that afterwards only the
+        // chunk where leaf blocks are noticed is at work.
+        whenIdle(helper, tree, walker, 600, () -> putLeavesIntoTheBareCrown(helper, tree, walker));
+    }
+
+    /** Runs a later part of a test once the walker has got through its round: no chunk is waiting for a look. */
+    private static void whenIdle(GameTestHelper helper, Tree tree, LeafWalker walker, int ticksLeft, Runnable part) {
+        later(helper, 1, tree, () -> {
+            if (walker.pending() == 0) {
+                part.run();
+                return;
+            }
+            check(ticksLeft > 0, "the walker gets through its round: " + walker.pending() + " chunks still to look at");
+            whenIdle(helper, tree, walker, ticksLeft - 1, part);
+        });
+    }
+
+    /**
+     * The part of {@link #noticedLeavesKeepToTheLimits} after the round:
+     * a few leaf blocks go into a lower section of one chunk of the bare
+     * crown and many into a higher one, each next to a bare block, which
+     * notices it.
+     */
+    private static void putLeavesIntoTheBareCrown(GameTestHelper helper, Tree tree, LeafWalker walker) {
+        ServerLevel level = tree.level;
+        Map<BlockPos, BlockState> crown = crown(tree);
+        check(bareCount(crown.values()) == crown.size(), "the whole crown is bare");
+        // The spots of the crown by chunk, and in each chunk by section, lowest first. Only a leaf
+        // block next to a bare block is noticed (see aTreeGrowsBareInWinter), so only such spots count.
+        Map<Long, TreeMap<Integer, List<BlockPos>>> bySection = new LinkedHashMap<>();
+        for (BlockPos pos : crown.keySet()) {
+            if (besideABare(level, pos)) {
+                bySection.computeIfAbsent(ChunkPos.asLong(pos), chunk -> new TreeMap<>())
+                        .computeIfAbsent(level.getSectionIndex(pos.getY()), section -> new ArrayList<>()).add(pos);
+            }
+        }
+        // A chunk with two spots in one section and three times the limit in a higher one.
+        ChunkPos chunk = null;
+        int lower = -1;
+        int upper = -1;
+        for (Map.Entry<Long, TreeMap<Integer, List<BlockPos>>> one : bySection.entrySet()) {
+            Integer low = null;
+            for (Map.Entry<Integer, List<BlockPos>> section : one.getValue().entrySet()) {
+                if (low == null && section.getValue().size() >= 2) {
+                    low = section.getKey();
+                } else if (low != null && section.getValue().size() >= 3 * URGENT_LIMIT) {
+                    chunk = new ChunkPos(one.getKey());
+                    lower = low;
+                    upper = section.getKey();
+                }
+            }
+            if (chunk != null) {
+                break;
+            }
+        }
+        check(chunk != null, "the oak's crown has a chunk with spots in two sections, enough of them in the higher one");
+        List<BlockPos> chosen = new ArrayList<>(bySection.get(chunk.toLong()).get(lower).subList(0, 2));
+        chosen.addAll(bySection.get(chunk.toLong()).get(upper).subList(0, 3 * URGENT_LIMIT));
+        long[] start = walker.counters();
+        int placed = 0;
+        int lowestPlaced = Integer.MAX_VALUE;
+        for (BlockPos spot : chosen) {
+            // A leaf block put in before may have taken the place of the only bare block next to this spot.
+            if (!besideABare(level, spot)) {
+                continue;
+            }
+            BlockState bare = level.getBlockState(spot);
+            level.setBlock(spot, Twins.swap(bare, Twins.twinOf(bare.getBlock())), 3);
+            placed++;
+            lowestPlaced = Math.min(lowestPlaced, level.getSectionIndex(spot.getY()));
+        }
+        check(placed > 2 * URGENT_LIMIT && lowestPlaced == lower, "leaf blocks were put into both sections: " + placed + " in all");
+        check(walker.urgentFrom(chunk) == lower, "the chunk waits for a look from the lowest section a leaf block was noticed in ("
+                + lower + "), not from the bottom: " + walker.urgentFrom(chunk));
+        watchTheNoticedChunk(helper, tree, walker, chunk, upper, placed, start, start.clone(), new int[2]);
+    }
+
+    /** Whether a spot has a bare block right next to it. */
+    private static boolean besideABare(ServerLevel level, BlockPos spot) {
+        for (Direction side : DIRECTIONS) {
+            if (level.getBlockState(spot.relative(side)).getBlock() instanceof BareLeavesBlock) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Looks at the walker after each tick until it has made every leaf
+     * block put into the crown bare again.
+     *
+     * @param upper  the higher of the two sections leaf blocks went into
+     * @param placed how many leaf blocks were put in
+     * @param start  the walker's counters before they were put in
+     * @param last   the walker's counters after the tick before
+     * @param ticks  the ticks in which the walker swapped something, and the ticks looked at
+     */
+    private static void watchTheNoticedChunk(GameTestHelper helper, Tree tree, LeafWalker walker, ChunkPos chunk, int upper,
+                                             int placed, long[] start, long[] last, int[] ticks) {
+        later(helper, 1, tree, () -> {
+            long[] now = walker.counters();
+            long swapped = now[LeafWalker.TO_BARE] + now[LeafWalker.TO_LEAF] - last[LeafWalker.TO_BARE] - last[LeafWalker.TO_LEAF];
+            System.arraycopy(now, 0, last, 0, now.length);
+            check(swapped <= URGENT_LIMIT, "the walker swapped " + swapped + " blocks in one tick, the limit is " + URGENT_LIMIT);
+            long done = now[LeafWalker.TO_BARE] - start[LeafWalker.TO_BARE];
+            ticks[1]++;
+            if (swapped > 0) {
+                ticks[0]++;
+                if (done < placed) {
+                    // Stopped by the limit with leaf blocks left in the higher section: on from there, not from the bottom of the chunk.
+                    check(walker.urgentFrom(chunk) == upper, "after a tick that reached the limit the walker goes on in the section it stopped in ("
+                            + upper + "): " + walker.urgentFrom(chunk));
+                }
+            }
+            if (done < placed) {
+                check(ticks[1] < 100, "the walker gets the noticed leaf blocks done: " + done + " of " + placed + " after " + ticks[1] + " ticks");
+                watchTheNoticedChunk(helper, tree, walker, chunk, upper, placed, start, last, ticks);
+                return;
+            }
+            check(done == placed && now[LeafWalker.TO_LEAF] == start[LeafWalker.TO_LEAF],
+                    "the walker swapped exactly the leaf blocks put in, and nothing back: " + done + " of " + placed);
+            check(walker.urgentFrom(chunk) == -1, "and the chunk waits for no further look");
+            check(ticks[0] >= (placed + URGENT_LIMIT - 1) / URGENT_LIMIT, "it took at least as many ticks as the limit asks for: " + ticks[0]);
+            Map<BlockPos, BlockState> crown = crown(tree);
+            check(bareCount(crown.values()) == crown.size(), "the crown is all bare again");
+            DynamicLeaves.LOGGER.info("Dynamic Leaves test: with a limit of {} swaps per tick the walker made {} noticed leaf blocks bare in {} ticks",
+                    URGENT_LIMIT, placed, ticks[0]);
+            tidy(tree);
+            helper.succeed();
         });
     }
 
