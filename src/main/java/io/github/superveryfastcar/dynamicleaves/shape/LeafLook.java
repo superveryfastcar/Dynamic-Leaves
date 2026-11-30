@@ -7,11 +7,18 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
  * Works out how the leaf block at a position looks at one moment of the
@@ -21,6 +28,18 @@ import net.minecraft.world.level.block.state.BlockState;
  * biome's own year and the shape rules ({@link ShapeRules}) come together.
  * The leaf model asks it for every leaf block of every chunk it builds;
  * the tests ask it for single blocks.</p>
+ *
+ * <h2>Quiet sections</h2>
+ * Somewhere in the world it is nearly always winter (a snowy biome is bare
+ * all year), so the calendar as a whole is hardly ever all in full leaf
+ * ({@link LeafClock#allFull}). The leaf model therefore decides for each
+ * chunk section it builds: when every place that a block of the section,
+ * or a neighbor of one just outside it, can stand in is in full leaf or
+ * has no winter, the section is quiet. Then every leaf block in it is in
+ * full leaf and hides its leafy neighbors, as in the summer of every
+ * place, and nothing is worked out block by block. This is read from the
+ * lists of biomes of the section and the six sections around it, the way
+ * the leaf walker reads them on the server.
  *
  * <h2>One per thread</h2>
  * A worker keeps a position holder and small memories, so that a question
@@ -35,7 +54,8 @@ import net.minecraft.world.level.block.state.BlockState;
  *       stage is worked out the first time and then remembered;</li>
  *   <li>the delay of the trees of each column of that section
  *       ({@link LeafClock#shift}), the costly part of a stage, which is the
- *       same for every block of the column.</li>
+ *       same for every block of the column;</li>
+ *   <li>whether that section is quiet (see Quiet sections above).</li>
  * </ul>
  * What is remembered holds for one clock and one world; a new step of the
  * calendar or another world empties the memories. That is why each thread
@@ -54,6 +74,9 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class LeafLook implements Surround.LeafCover {
 
     private static final ThreadLocal<LeafLook> PER_THREAD = ThreadLocal.withInitial(LeafLook::new);
+
+    /** Whether quiet sections are skipped ({@link #quietSection}); only the tests switch it off. */
+    private static volatile boolean quietSectionsOn = true;
 
     /** How many places the memory of moments holds: one per 4-block cube of a chunk section. */
     private static final int MEMORY = 64;
@@ -98,10 +121,41 @@ public final class LeafLook implements Surround.LeafCover {
     private int sectionY;
     private int sectionZ;
 
-    /** What the memories were filled from. They are emptied when either changes. */
+    /**
+     * The memory of quiet: which chunk section it is about
+     * ({@link SectionPos#asLong}), whether it holds an answer, and whether
+     * that section is quiet ({@link #quietSection}).
+     */
+    private long quietKey;
+    private boolean quietKnown;
+    private boolean quiet;
+
+    /**
+     * How many sections were found quiet, and how many not, since the
+     * thread started. For the tests and the self test; read by the thread
+     * that works with this worker.
+     */
+    private long quietCount;
+    private long busyCount;
+
+    /**
+     * What the memories were filled from. They are emptied when either
+     * changes. Both are held weakly: a thread that rests must not keep a
+     * world the player has left alive, nor its leaf calendar with its
+     * years and its list of biomes.
+     */
     private WeakReference<LevelReader> rememberedBiomes = new WeakReference<>(null);
-    @Nullable
-    private LeafClock rememberedClock;
+    private WeakReference<LeafClock> rememberedClock = new WeakReference<>(null);
+
+    /**
+     * Says of a biome whether a leaf spot there may show anything but full
+     * leaf at the moment in question ({@link #clock}): it has a winter and
+     * is not in full leaf.
+     */
+    private final Predicate<Holder<Biome>> notLeafy = biome -> {
+        LeafMoment moment = this.clock.moment(biome.value());
+        return moment != null && !moment.full();
+    };
 
     /** The question being answered, for {@link #leaves}. Only set while {@link #recipe} runs. */
     @Nullable
@@ -133,6 +187,7 @@ public final class LeafLook implements Surround.LeafCover {
         if (clock == null || biomes == null || clock.allFull()) {
             return LeafStage.FULL;
         }
+        // One block alone is cheaper to work out than to decide whether its section is quiet.
         begin(clock, biomes);
         inSection(x, y, z);
         LeafStage stage = stageOf(state, x, y, z);
@@ -160,13 +215,18 @@ public final class LeafLook implements Surround.LeafCover {
         int x = pos.getX();
         int y = pos.getY();
         int z = pos.getZ();
-        // Outside the months in which leaves fall, lie on the ground or come back, nothing below costs anything.
+        // Where every place around is in full leaf or has no winter, nothing
+        // below costs anything: everywhere in the summer of every place, and
+        // in any section that is quiet (see the class notes).
         boolean seasonal = clock != null && biomes != null && !clock.allFull() && clock.hasKinds();
         LeafStage stage = LeafStage.FULL;
         if (seasonal) {
             begin(clock, biomes);
             inSection(x, y, z);
-            stage = stageOf(state, x, y, z);
+            seasonal = !quietSectionsOn || !quietSection();
+            if (seasonal) {
+                stage = stageOf(state, x, y, z);
+            }
         }
         boolean plain = settings.shape() == LeafShape.PLAIN;
         if (plain && stage == LeafStage.FULL) {
@@ -266,20 +326,97 @@ public final class LeafLook implements Surround.LeafCover {
         // Compared by identity: a new moment is a new clock object. Emptying
         // the memories at every step of the calendar also keeps them from
         // going stale when a server changes which biomes have a winter.
-        if (rememberedClock != clock || rememberedBiomes.get() != biomes) {
+        if (rememberedClock.get() != clock || rememberedBiomes.get() != biomes) {
             Arrays.fill(known, false);
             Arrays.fill(moments, null);
             Arrays.fill(spotStates, null);
             Arrays.fill(spotStages, null);
             Arrays.fill(columnKnown, false);
-            rememberedClock = clock;
+            quietKnown = false;
+            rememberedClock = new WeakReference<>(clock);
             rememberedBiomes = new WeakReference<>(biomes);
         }
     }
 
-    /** Lets go of the world, so that a thread that rests does not keep a world alive that the player has left. */
+    /**
+     * Lets go of the world and the leaf calendar, so that a thread that
+     * rests does not keep them alive after the player has left the world.
+     */
     private void end() {
         this.biomes = null;
+        this.clock = null;
+    }
+
+    /**
+     * Whether the chunk section of the block being drawn is quiet at this
+     * moment, between {@link #begin} and {@link #end}: no place that one
+     * of its blocks, or a neighbor of one just outside it, can stand in
+     * may show anything but full leaf. Worked out once per section and
+     * moment.
+     *
+     * <p>The answer comes from the lists of biomes of the section and of
+     * the six sections it shares a side with. A list may still name a
+     * biome that has left its section, never the other way round, so
+     * "quiet" is certain, and "not quiet" at worst costs the shortcut. A
+     * section whose chunk the world does not hold is never quiet: the
+     * blocks there are then worked out one by one, as they always were.</p>
+     */
+    private boolean quietSection() {
+        long key = SectionPos.asLong(sectionX, sectionY, sectionZ);
+        if (quietKnown && quietKey == key) {
+            return quiet;
+        }
+        boolean answer = leafy(sectionX, sectionY, sectionZ)
+                && leafy(sectionX - 1, sectionY, sectionZ) && leafy(sectionX + 1, sectionY, sectionZ)
+                && leafy(sectionX, sectionY - 1, sectionZ) && leafy(sectionX, sectionY + 1, sectionZ)
+                && leafy(sectionX, sectionY, sectionZ - 1) && leafy(sectionX, sectionY, sectionZ + 1);
+        quietKey = key;
+        quietKnown = true;
+        quiet = answer;
+        if (answer) {
+            quietCount++;
+        } else {
+            busyCount++;
+        }
+        return answer;
+    }
+
+    /**
+     * Whether no biome on a chunk section's list may show anything but full
+     * leaf at this moment. Above and below the world the game reads the
+     * biomes of its top and bottom section, and so does this.
+     *
+     * @param x the section's position, in sections
+     * @param y the section's position, in sections
+     * @param z the section's position, in sections
+     * @return false also if the world does not hold the section's chunk
+     */
+    private boolean leafy(int x, int y, int z) {
+        ChunkAccess chunk = biomes.getChunk(x, z, ChunkStatus.BIOMES, false);
+        if (chunk == null) {
+            return false;
+        }
+        int index = Mth.clamp(chunk.getSectionIndexFromSectionY(y), 0, chunk.getSectionsCount() - 1);
+        return !chunk.getSection(index).getBiomes().maybeHas(notLeafy);
+    }
+
+    /**
+     * How many chunk sections this thread's worker found quiet, and how
+     * many not, since the thread started: {quiet, not quiet}. For the
+     * tests and the self test.
+     */
+    public long[] quietCounters() {
+        return new long[] {quietCount, busyCount};
+    }
+
+    /**
+     * For the tests: with false, no section counts as quiet and every
+     * leaf block is worked out on its own, as before quiet sections were
+     * known, so that a test can hold the two ways against each other and
+     * time them. Put back to true when done.
+     */
+    public static void useQuietSections(boolean on) {
+        quietSectionsOn = on;
     }
 
     /**

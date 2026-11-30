@@ -24,6 +24,7 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
@@ -36,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,8 +48,10 @@ import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -57,6 +61,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
@@ -79,14 +84,19 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       the two know each other, and a bare block is next to nothing for
  *       the game: no collision, no shade, no drops.</li>
  *   <li><b>The rule</b> for one spot, as arithmetic; the leaf model's
- *       memories, which must always give what is worked out afresh; and
- *       the order in which the walker goes through the chunks.</li>
+ *       memories, which must always give what is worked out afresh; its
+ *       quiet sections, which must give what is worked out block by block
+ *       (what they save is timed by the client self test); and the order
+ *       in which the walker goes through the chunks.</li>
  *   <li><b>Real trees</b>: an oak goes bare and gets its leaves back with
  *       nothing lost, Dynamic Trees holds a bare crown exactly as it holds
  *       a crown in leaf, the ground under it is as bright as open land, a
  *       tree grows bare in winter, a bare tree that is cut down drops no
  *       leaves, and the walker that swaps the blocks keeps to its limits,
- *       also for leaf blocks it was told about.</li>
+ *       also for leaf blocks it was told about. Parts of an oak in other
+ *       places: where there is no winter its leaves stay, where it is
+ *       winter all year they stay off, and in a taiga they fall days
+ *       before those in plains.</li>
  * </ol>
  *
  * <h2>How the season is set</h2>
@@ -1486,6 +1496,14 @@ public final class BareBranchGameTests {
                     "the snowy plains cover a good part of the crown, not all: " + snowy + " of " + summer.size());
             check(gone == snowy, "the walker made exactly those bare: " + gone);
             check(walk(level, summer.keySet()) == 0, "a second look finds nothing more to do");
+            // Next to the snowy plains no section is quiet; the recipes are those worked out block by block.
+            List<BlockPos> spots = bySection(summer.keySet());
+            int[] withQuiet = recipes(look, LeafClock.of(years, summerClock.step()), level, spots);
+            int[] blockByBlock = recipesBlockByBlock(look, LeafClock.of(years, summerClock.step()), level, spots);
+            for (int i = 0; i < spots.size(); i++) {
+                check(withQuiet[i] == blockByBlock[i], "the recipe at the edge of the snowy plains is the one worked out block by block, at "
+                        + spots.get(i));
+            }
             fillBiome(level, east, "minecraft:plains");
             check(walk(level, summer.keySet()) == snowy && crown(tree).equals(summer), "with the plains back, the leaves come back");
         } finally {
@@ -1495,8 +1513,181 @@ public final class BareBranchGameTests {
         helper.succeed();
     }
 
+    /**
+     * Part of an oak stands in a taiga (laid over the east side of the
+     * tree), whose leaves fall days before those of plains. On a day of
+     * the calendar's autumn when the taiga is in its fall window, its part
+     * of the crown half done, and plains are still in full leaf, the
+     * walker makes bare exactly the spots that the taiga's own year has
+     * done with, the leaf model draws every spot as the walker holds it
+     * (the taiga's part shows both: spots on the bare block, with their
+     * last few leaves, and spots still on the leaf block), and the part
+     * in plains stays in full leaf. By the calendar's year alone the whole
+     * oak would be in full leaf on that day.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_taiga", skyAccess = true)
+    public static void aTaigaLosesItsLeavesFirst(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafLook look = LeafLook.forThread();
+        LeafYears years = LeafYears.forLevel(level, RULES, YEAR, null);
+        check(!years.byCalendar(), "the server knows the years of the places");
+        Registry<Biome> biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
+        Biome taiga = biomes.getOrThrow(Biomes.TAIGA);
+        Biome plains = biomes.getOrThrow(Biomes.PLAINS);
+        LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        BlockPos root = tree.root;
+        String east = (root.getX() + 2) + " " + root.getY() + " " + (root.getZ() - 15) + " " + (root.getX() + 15) + " " + (root.getY() + 40) + " " + (root.getZ() + 15);
+        try {
+            Map<BlockPos, BlockState> summer = settle(tree);
+            fillBiome(level, east, "minecraft:taiga");
+            List<BlockPos> inTaiga = new ArrayList<>();
+            for (BlockPos pos : summer.keySet()) {
+                if (level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value() == taiga) {
+                    inTaiga.add(pos);
+                }
+            }
+            check(inTaiga.size() >= summer.size() / 6 && inTaiga.size() <= summer.size() * 5 / 6,
+                    "the taiga covers a good part of the crown, not all: " + inTaiga.size() + " of " + summer.size());
+
+            // The first step of the calendar's autumn at which the taiga's part is part bare, part not, by the rule.
+            long found = -1;
+            for (long step = LeafCalendarGameTests.stepOn(RULES, YEAR, Season.AUTUMN, 0);
+                 step < LeafCalendarGameTests.stepOn(RULES, YEAR, Season.WINTER, 0) && found < 0; step++) {
+                LeafClock clock = LeafClock.of(years, step);
+                LeafMoment there = clock.moment(taiga);
+                if (!there.falling() || !clock.moment(plains).full()) {
+                    continue;
+                }
+                int bare = 0;
+                for (BlockPos pos : inTaiga) {
+                    BlockState state = summer.get(pos);
+                    bare += SpotRule.bare(clock, true, state.getBlock(), there, pos.getX(), pos.getY(), pos.getZ(),
+                            state.getValue(LeavesBlock.DISTANCE)) ? 1 : 0;
+                }
+                if (bare > inTaiga.size() / 10 && bare < inTaiga.size() * 9 / 10) {
+                    found = step;
+                }
+            }
+            check(found >= 0, "on some day of the calendar's autumn the taiga's part is losing its leaves while plains are in full leaf");
+            LeafClock fall = LeafClock.of(years, found);
+            check(LeafClock.of(LeafYears.calendar(RULES, YEAR), found).calendarMoment().full(),
+                    "by the calendar's year alone every tree is in full leaf on that day");
+            LeafWalker.fixClock(fall);
+            int swapped = walk(level, summer.keySet());
+            int bare = 0;
+            EnumSet<LeafStage> stagesInTaiga = EnumSet.noneOf(LeafStage.class);
+            for (Map.Entry<BlockPos, BlockState> spot : summer.entrySet()) {
+                BlockPos pos = spot.getKey();
+                BlockState before = spot.getValue();
+                Biome biome = level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value();
+                LeafMoment moment = fall.moment(biome);
+                boolean wanted = SpotRule.bare(fall, true, before.getBlock(), moment, pos.getX(), pos.getY(), pos.getZ(),
+                        before.getValue(LeavesBlock.DISTANCE));
+                bare += wanted ? 1 : 0;
+                BlockState now = level.getBlockState(pos);
+                check((now.getBlock() instanceof BareLeavesBlock) == wanted, "the walker holds the spot as its place's own year wants it, at "
+                        + pos + " in " + biomes.getKey(biome));
+                LeafStage stage = look.stage(fall, level, now, pos.getX(), pos.getY(), pos.getZ());
+                check(stage.bareBlock() == wanted, "and the leaf model draws it so, at " + pos);
+                if (biome == taiga) {
+                    stagesInTaiga.add(stage);
+                } else {
+                    check(stage == LeafStage.FULL && !wanted, "the part in plains is in full leaf, at " + pos);
+                }
+            }
+            check(bare > 0 && swapped == bare, "the walker made exactly the spots bare that the taiga's year has done with: "
+                    + swapped + " of " + bare);
+            // A spot that has just gone over to the bare block shows its last few leaves (LeafStage.LAST), not none yet.
+            check(stagesInTaiga.stream().anyMatch(LeafStage::bareBlock) && stagesInTaiga.stream().anyMatch(stage -> !stage.bareBlock()),
+                    "the taiga's part shows spots on the bare block and spots still on the leaf block: " + stagesInTaiga);
+        } finally {
+            fillBiome(level, east, "minecraft:plains");
+            tidy(tree);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Somewhere it is winter all year (snowy plains), so the leaf calendar
+     * as a whole is never all in full leaf, and the leaf model decides for
+     * each chunk section whether it can skip the work ({@link LeafLook},
+     * quiet sections). Over an oak in plains in the calendar's summer every
+     * section is quiet, and every recipe, in the plain look and in the
+     * default one, is the one without any leaf calendar, as in the summer
+     * before 0.8.0. On every fifth step of the year the recipes are the
+     * same as those worked out block by block, with quiet sections
+     * switched off.
+     *
+     * <p>What quiet sections save is timed by the client self test
+     * ({@code dev.DevSelfTest}), in a player's game: on a server every
+     * look at a chunk from the server thread goes through the server's
+     * own small memory of chunks, which a test of the leaf model would
+     * time instead.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_quiet", timeoutTicks = 400)
+    public static void quietSectionsGiveTheSameRecipes(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LeafLook look = LeafLook.forThread();
+        LeafYears years = LeafYears.forLevel(level, RULES, YEAR, null);
+        check(!years.byCalendar(), "the server knows the years of the places");
+        Registry<Biome> biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
+        LeafClock summer = LeafClock.of(years, LeafCalendarGameTests.stepOn(RULES, YEAR, Season.SUMMER, 7));
+        check(!summer.allFull() && summer.moment(biomes.getOrThrow(Biomes.SNOWY_PLAINS)).bare(),
+                "somewhere it is winter all year, so the leaf calendar as a whole is not all in full leaf");
+        check(summer.moment(biomes.getOrThrow(Biomes.PLAINS)).full(), "plains are in full leaf in the calendar's summer");
+        LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
+        try {
+            List<BlockPos> spots = bySection(settle(tree).keySet());
+            for (ShapeSettings shape : List.of(ShapeSettings.DEFAULT, ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN))) {
+                // A new clock for the same step: the leaf model starts with empty memories.
+                LeafClock clock = LeafClock.of(years, summer.step());
+                long[] before = look.quietCounters();
+                for (BlockPos spot : spots) {
+                    BlockState state = level.getBlockState(spot);
+                    check(look.recipe(shape, clock, level, level, spot, state) == look.recipe(shape, null, null, level, spot, state),
+                            "in the summer of plains a leaf block is drawn as without a leaf calendar, at " + spot + ", " + shape.shape());
+                }
+                long[] after = look.quietCounters();
+                check(after[0] > before[0] && after[1] == before[1], "every section of the crown is quiet, " + shape.shape() + ": "
+                        + (after[0] - before[0]) + " quiet, " + (after[1] - before[1]) + " not");
+            }
+
+            for (long step = 0; step < LeafCalendarGameTests.stepsPerYear(RULES, YEAR); step += 5) {
+                int[] withQuiet = recipes(look, LeafClock.of(years, step), level, spots);
+                int[] blockByBlock = recipesBlockByBlock(look, LeafClock.of(years, step), level, spots);
+                for (int i = 0; i < spots.size(); i++) {
+                    check(withQuiet[i] == blockByBlock[i], "the recipe is the one worked out block by block, at " + spots.get(i)
+                            + ", step " + step);
+                }
+            }
+        } finally {
+            LeafLook.useQuietSections(true);
+            tidy(tree);
+        }
+        helper.succeed();
+    }
+
+    /** Spots in the order the game's chunk builder takes them: section by section, then by position. */
+    private static List<BlockPos> bySection(Collection<BlockPos> spots) {
+        List<BlockPos> sorted = new ArrayList<>(spots);
+        sorted.sort(Comparator.comparingLong((BlockPos pos) -> SectionPos.asLong(pos)).thenComparingLong(BlockPos::asLong));
+        return sorted;
+    }
+
+    /** The recipes of some spots with quiet sections switched off: every leaf block worked out on its own. */
+    private static int[] recipesBlockByBlock(LeafLook look, LeafClock clock, ServerLevel level, List<BlockPos> spots) {
+        LeafLook.useQuietSections(false);
+        try {
+            return recipes(look, clock, level, spots);
+        } finally {
+            LeafLook.useQuietSections(true);
+        }
+    }
+
     /** Lays a biome over a box of the world, by the game's own command. */
-    private static void fillBiome(ServerLevel level, String box, String biome) {
+    static void fillBiome(ServerLevel level, String box, String biome) {
         MinecraftServer server = level.getServer();
         boolean[] succeeded = {false};
         server.getCommands().performPrefixedCommand(

@@ -12,6 +12,7 @@ import com.dtteam.dynamictrees.systems.season.SeasonCompatibilityHandler;
 import io.github.superveryfastcar.calendar.api.Calendar;
 import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.calendar.api.Season;
+import io.github.superveryfastcar.calendar.api.ServerCalendar;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeavesConfig;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
@@ -54,7 +55,9 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.QuartPos;
+import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -70,6 +73,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
@@ -123,9 +127,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       that mod is not installed.</li>
  * </ol>
  *
- * <p>The date of the test world is never touched: the walker is handed a
- * leaf calendar made by hand, as in {@link BareBranchGameTests}. These
- * classes are left out of the released jar (see {@code build.gradle}).</p>
+ * <p>The date of the test world is touched by one test only,
+ * {@link #treesRestByTheirPlacesOwnYear}, in a batch of its own, and put
+ * back when it ends; everywhere else the walker is handed a leaf calendar
+ * made by hand, as in {@link BareBranchGameTests}. These classes are left
+ * out of the released jar (see {@code build.gradle}).</p>
  */
 @GameTestHolder(DynamicLeaves.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -536,6 +542,86 @@ public final class TreeYearGameTests {
 
     private static boolean close(float one, float other) {
         return Math.abs(one - other) < CLOSE;
+    }
+
+    /**
+     * Dynamic Trees asks Dynamic Leaves about real places on real dates,
+     * and each place goes by its own year. On a day of the calendar's
+     * autumn when a taiga is already in its winter and plains are not, a
+     * tree in the taiga rests and one in plains grows; where it is winter
+     * all year (snowy plains) a tree grows well in the calendar's summer
+     * and not at all in its spring. Each biome is laid over the spot by
+     * the game's own command.
+     *
+     * <p>This is the one test that changes the date of the test world,
+     * in a batch of its own; the date and the biome are put back when it
+     * ends, also when it fails.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_dates")
+    public static void treesRestByTheirPlacesOwnYear(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        SeasonManager manager = SeasonCompatibilityHandler.getSeasonManager();
+        check(manager instanceof TreeSeasons, "Dynamic Trees' season source is Dynamic Leaves'");
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        CalendarRules rules = calendar.rules();
+        long today = calendar.date().epochDay();
+        int year = calendar.date().year();
+        PlaceYears years = SeasonsApi.placeYears(level);
+        check(years != null, "the server knows the years of the places");
+        Registry<Biome> biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
+        PlaceYear taiga = years.of(biomes.getOrThrow(Biomes.TAIGA));
+        PlaceYear plains = years.of(biomes.getOrThrow(Biomes.PLAINS));
+        check(taiga != null && plains != null, "a taiga and plains have years of their own");
+
+        // The days of the calendar's autumn on which the taiga is in its winter from morning to night and plains are not.
+        int autumn = rules.seasonLength(Season.AUTUMN);
+        List<Integer> days = new ArrayList<>();
+        for (int day = 1; day <= autumn; day++) {
+            double from = (Season.AUTUMN.ordinal() + (day - 1) / (double) autumn) / 4.0;
+            double to = (Season.AUTUMN.ordinal() + (day - 0.001) / (double) autumn) / 4.0;
+            if (taiga.seasonAt(from) == Season.WINTER && taiga.seasonAt(to) == Season.WINTER
+                    && plains.seasonAt(from) != Season.WINTER && plains.seasonAt(to) != Season.WINTER) {
+                days.add(day);
+            }
+        }
+        check(!days.isEmpty(), "a taiga's winter begins days before that of plains: " + taiga + " and " + plains);
+
+        BlockPos spot = helper.absolutePos(new BlockPos(1, 1, 1));
+        int bottom = Math.max(level.getMinBuildHeight(), spot.getY() - 4);
+        String box = (spot.getX() - 4) + " " + bottom + " " + (spot.getZ() - 4) + " " + (spot.getX() + 4) + " " + (spot.getY() + 4) + " "
+                + (spot.getZ() + 4);
+        try {
+            calendar.setDate(year, Season.AUTUMN, days.get(days.size() / 2));
+            BareBranchGameTests.fillBiome(level, box, "minecraft:taiga");
+            TreeSeasons.Place inTaiga = TreeSeasons.placeAt(level, spot);
+            check(inTaiga.winter() && inTaiga.resting(), "on " + calendar.date() + " the taiga is in its winter: " + inTaiga);
+            check(manager.getGrowthFactor(level, spot, 0.0F) == 0.0F && manager.getSeedDropFactor(level, spot, 0.0F) == 0.0F,
+                    "so a tree there does not grow and drops no seed");
+            Float taigaSeason = manager.getSeasonValue(level, spot);
+            check(taigaSeason != null && close(taigaSeason, inTaiga.season()) && taigaSeason >= 3.0F,
+                    "and Dynamic Trees hears that it is winter there: " + taigaSeason);
+
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            TreeSeasons.Place inPlains = TreeSeasons.placeAt(level, spot);
+            check(!inPlains.resting() && manager.getGrowthFactor(level, spot, 0.0F) > 0.0F,
+                    "on the same day a tree in plains grows: " + inPlains);
+            check(close(manager.getSeasonValue(level, spot), inPlains.season()) && manager.getSeasonValue(level, spot) < 3.0F,
+                    "and Dynamic Trees hears that it is autumn there: " + inPlains);
+
+            BareBranchGameTests.fillBiome(level, box, "minecraft:snowy_plains");
+            calendar.setDate(year, Season.SUMMER, 7);
+            float summerGrowth = manager.getGrowthFactor(level, spot, 0.0F);
+            check(summerGrowth > 0.5F, "where it is winter all year, a tree grows well in the calendar's summer: " + summerGrowth);
+            calendar.setDate(year, Season.SPRING, 7);
+            float springGrowth = manager.getGrowthFactor(level, spot, 0.0F);
+            check(springGrowth == 0.0F, "and not at all in its spring: " + springGrowth);
+            check(!manager.shouldSnowMelt(level, spot), "and its snow does not melt");
+        } finally {
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            calendar.setEpochDay(today);
+        }
+        check(calendar.date().epochDay() == today, "the date is put back");
+        helper.succeed();
     }
 
     // ------------------------------------------------------------------
