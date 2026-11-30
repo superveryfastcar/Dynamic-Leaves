@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -67,6 +69,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ChunkLevel;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -82,6 +86,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkType;
 import net.minecraft.world.level.chunk.storage.ChunkSerializer;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -119,9 +125,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       have the bare blocks switched back on while it runs, and stops
  *       it; a region file's table of contents, written by hand here,
  *       names the chunks the sweep will visit and no others; the sweep
- *       tells a chunk with bare blocks by its data alone; and a whole
+ *       tells a chunk with bare blocks by its data alone; a whole
  *       sweep restores a chunk nobody holds, from disk and back, without
- *       making new land around it.</li>
+ *       making new land around it; its last pass restores land that no
+ *       region file names yet, from what the game holds; and a sweep that
+ *       is stopped lets go of the chunks it holds.</li>
  *   <li><b>Other mods</b>: the leaf calendar knows when leaves drift down
  *       in a player's game, and the link to Distant Horizons sleeps while
  *       that mod is not installed.</li>
@@ -1276,6 +1284,17 @@ public final class TreeYearGameTests {
             Files.write(empty, new byte[4096]);
             check(Restore.chunksWrittenIn(empty).length == 0, "a region nothing was ever written in names no chunk");
 
+            // A region file shorter than its table of contents names no chunk either,
+            // not even the entries it has the bytes for; nor does an empty one. The
+            // game can leave such a file behind. (Since 0.8.2 quietly: before, each
+            // of them put a warning with the whole error into the log.)
+            Path cut = folder.resolve("r.1.1.mca");
+            Files.write(cut, Arrays.copyOf(header, 100));
+            check(Restore.chunksWrittenIn(cut).length == 0, "a region file cut short in its table of contents names no chunk");
+            Path nothing = folder.resolve("r.1.2.mca");
+            Files.write(nothing, new byte[0]);
+            check(Restore.chunksWrittenIn(nothing).length == 0, "an empty region file names no chunk");
+
             // A file that is not there, and one whose name is not a
             // region's, give nothing and throw nothing.
             check(Restore.chunksWrittenIn(folder.resolve("r.9.9.mca")).length == 0, "a region file that is not there");
@@ -1367,7 +1386,7 @@ public final class TreeYearGameTests {
         return section;
     }
 
-    /** Holds the far chunk of {@link #theSweepRestoresAChunkFromDisk} while bare blocks are put into it. */
+    /** Holds the test chunks of the restore tests while bare blocks are put into them, and the new land of {@link #theLastPassSweepsLandNoRegionFileNames}. */
     private static final TicketType<ChunkPos> TEST_TICKET = TicketType.create("dynamicleaves_test", Comparator.comparingLong(ChunkPos::toLong));
 
     /** The last thing the sweep says, with how many chunks it looked at and how many blocks it restored. */
@@ -1394,9 +1413,27 @@ public final class TreeYearGameTests {
     public static void theSweepRestoresAChunkFromDisk(GameTestHelper helper) {
         check(!Restore.isRunning(), "no restore is running to begin with");
         ServerLevel level = helper.getLevel();
-        ServerChunkCache source = level.getChunkSource();
         ChunkPos here = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
         ChunkPos far = new ChunkPos(here.x + 64, here.z + 64);
+        Set<String> names = Restore.bareNames();
+        writeWithBareBlocks(helper, level, far, () -> {
+            List<String> said = new ArrayList<>();
+            long started = System.nanoTime();
+            check(Restore.start(level.getServer(), said::add, Restore.MAX_CHUNKS_PER_TICK), "the sweep starts");
+            awaitThen(helper, 4000, "the sweep to end", () -> !Restore.isRunning(),
+                    () -> afterTheSweep(helper, level, far, names, said, System.nanoTime() - started));
+        });
+    }
+
+    /**
+     * Puts six bare blocks into a far chunk quietly, lets the chunk go once
+     * the game has finished its own work on it, and runs a later part of a
+     * test once the game holds the chunk no more and has written it with
+     * the bare blocks. For {@link #theSweepRestoresAChunkFromDisk} and
+     * {@link #stoppingTheSweepLetsGoOfItsChunks}.
+     */
+    private static void writeWithBareBlocks(GameTestHelper helper, ServerLevel level, ChunkPos far, Runnable part) {
+        ServerChunkCache source = level.getChunkSource();
         Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
         BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
         // Load the chunk, hold it and put the bare blocks in quietly (no neighbor reacts).
@@ -1428,11 +1465,7 @@ public final class TreeYearGameTests {
                     readUntil(helper, level, far, 1200, "the far chunk to be let go and written with its bare blocks",
                             data -> Restore.holdsBareBlocks(data, names), written -> {
                                 check(ChunkSerializer.getChunkTypeFromTag(written) == ChunkType.LEVELCHUNK, "the far chunk was written as a finished chunk");
-                                List<String> said = new ArrayList<>();
-                                long started = System.nanoTime();
-                                check(Restore.start(level.getServer(), said::add, Restore.MAX_CHUNKS_PER_TICK), "the sweep starts");
-                                awaitThen(helper, 4000, "the sweep to end", () -> !Restore.isRunning(),
-                                        () -> afterTheSweep(helper, level, far, names, said, System.nanoTime() - started));
+                                part.run();
                             });
                 });
     }
@@ -1469,6 +1502,139 @@ public final class TreeYearGameTests {
                         helper.succeed();
                     });
                 });
+    }
+
+    /**
+     * Land that no region file names yet is swept too, in the last pass over
+     * the chunks the game holds (since 0.8.2). The game can make land after
+     * the worlds were last written and be unable to write it when the sweep
+     * begins, because its own work on the land still holds it; then no
+     * region file names that land while the sweep goes through them. Here
+     * such land is made while the sweep is going through the Overworld's
+     * region files, far out where no region file is, and bare blocks are
+     * put into it. By the end of the sweep they are leaves again. Nothing of
+     * that land was on disk when the sweep listed the region files, so only
+     * the last pass, which sweeps what the game holds, can have done it.
+     *
+     * <p>The new land stays held by the test until the end, on a ticket
+     * that keeps it loaded but not ticking, so the walker leaves it alone.
+     * In a batch of its own, as every test that runs a whole sweep.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore_new_land", timeoutTicks = 150_000)
+    public static void theLastPassSweepsLandNoRegionFileNames(GameTestHelper helper) {
+        check(!Restore.isRunning(), "no restore is running to begin with");
+        ServerLevel level = helper.getLevel();
+        ServerChunkCache source = level.getChunkSource();
+        ChunkPos fresh = unvisitedChunk(level);
+        Block oak = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
+        BlockState bare = Twins.swap(oak.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3), Twins.bareOf(oak));
+        List<String> said = new ArrayList<>();
+        check(Restore.start(level.getServer(), said::add, Restore.DEFAULT_CHUNKS_PER_TICK), "the sweep starts");
+        String overworld = "Restoring leaves in the Overworld: ";
+        awaitThen(helper, 4000, "the sweep to list the Overworld's region files",
+                () -> said.stream().anyMatch(line -> line.startsWith(overworld) && line.endsWith(" region files to go through.")), () -> {
+                    check(said.stream().noneMatch(line -> line.contains(Restore.LAST_PASS)),
+                            "the sweep has not come to the chunks the game holds yet: " + said);
+                    check(!Files.exists(regionFile(level, fresh)), "there is no region file for the new land");
+                    // Make the land now, hold it, and put the bare blocks in quietly. The
+                    // sweep runs on this thread too, so it waits until this is done.
+                    List<BlockPos> spots = new ArrayList<>();
+                    source.addRegionTicket(TEST_TICKET, fresh, 0, fresh);
+                    try {
+                        LevelChunk chunk = level.getChunk(fresh.x, fresh.z);
+                        for (int i = 0; i < 6; i++) {
+                            BlockPos spot = new BlockPos(fresh.getMinBlockX() + 2 + 2 * i, level.getMinBuildHeight() + 30 + i, fresh.getMinBlockZ() + 5);
+                            level.setBlock(spot, bare, 2 | 16);
+                            check(chunk.getBlockState(spot) == bare, "a bare block is put into the new land at " + spot);
+                            spots.add(spot);
+                        }
+                    } catch (RuntimeException | Error failed) {
+                        source.removeRegionTicket(TEST_TICKET, fresh, 0, fresh);
+                        throw failed;
+                    }
+                    awaitThen(helper, 100_000, "the sweep to end", () -> !Restore.isRunning(), () -> {
+                        try {
+                            check(said.stream().anyMatch(line -> line.startsWith(overworld + Restore.LAST_PASS)),
+                                    "last, the sweep went over the chunks the Overworld holds: " + said);
+                            for (BlockPos spot : spots) {
+                                check(level.getBlockState(spot).getBlock() == oak, "the bare block at " + spot + " is an oak leaf block again: "
+                                        + level.getBlockState(spot));
+                            }
+                            String last = said.get(said.size() - 1);
+                            Matcher end = RESTORED.matcher(last);
+                            check(end.find() && Long.parseLong(end.group(2)) >= spots.size(), "and the sweep counts them: " + last);
+                        } finally {
+                            source.removeRegionTicket(TEST_TICKET, fresh, 0, fresh);
+                        }
+                        helper.succeed();
+                    });
+                });
+    }
+
+    /**
+     * A chunk in the middle of a region of a world that has no region file:
+     * land nobody has been to, far out. Picked at random, so that a test
+     * world that is used again finds new land each time. The land that is
+     * made around the chunk, when it is made, stays inside that region.
+     */
+    private static ChunkPos unvisitedChunk(ServerLevel level) {
+        Random random = new Random();
+        for (int tries = 0; tries < 100; tries++) {
+            int regionX = 200 + random.nextInt(2000);
+            int regionZ = -200 - random.nextInt(2000);
+            ChunkPos middle = new ChunkPos(regionX * 32 + 16, regionZ * 32 + 16);
+            if (!Files.exists(regionFile(level, middle))) {
+                return middle;
+            }
+        }
+        throw failure("found no region of the test world without a region file");
+    }
+
+    /** The region file a chunk of a world is written to, whether it is there or not. */
+    private static Path regionFile(ServerLevel level, ChunkPos pos) {
+        return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT))
+                .resolve("region").resolve("r." + pos.getRegionX() + "." + pos.getRegionZ() + ".mca");
+    }
+
+    /**
+     * Stopping a sweep lets go of the chunks it holds. A chunk the sweep is
+     * loading for its bare blocks is let go of at once, and the game
+     * unloads it again as it unloads any chunk nobody holds, with its bare
+     * blocks as they were. Set up like {@link #theSweepRestoresAChunkFromDisk}:
+     * bare blocks are put into a far chunk, which is let go and written with
+     * them, and the sweep is stopped as soon as it holds that chunk.
+     *
+     * <p>That the sweep holds the chunk is seen from outside: nobody else
+     * holds it, and yet the game has it at the level of a chunk that is
+     * loaded in full. A sweep that kept its ticket after it stopped would
+     * keep the chunk loaded until the server stops, and the test would wait
+     * in vain for the chunk to be let go. In a batch of its own, as every
+     * test that runs a whole sweep.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_restore_stop", timeoutTicks = 150_000)
+    public static void stoppingTheSweepLetsGoOfItsChunks(GameTestHelper helper) {
+        check(!Restore.isRunning(), "no restore is running to begin with");
+        ServerLevel level = helper.getLevel();
+        ChunkPos here = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        ChunkPos far = new ChunkPos(here.x - 64, here.z + 64);
+        Set<String> names = Restore.bareNames();
+        writeWithBareBlocks(helper, level, far, () -> {
+            List<String> said = new ArrayList<>();
+            check(Restore.start(level.getServer(), said::add, Restore.MAX_CHUNKS_PER_TICK), "the sweep starts");
+            awaitThen(helper, 100_000, "the sweep to hold the far chunk", () -> loadedInFull(level, far) || !Restore.isRunning(), () -> {
+                check(Restore.isRunning(), "the sweep held the far chunk before it ended: " + said);
+                Restore.stop();
+                check(!Restore.isRunning(), "the sweep has stopped");
+                readUntil(helper, level, far, 1200, "the far chunk to be let go, with its bare blocks as they were",
+                        data -> Restore.holdsBareBlocks(data, names), data -> helper.succeed());
+            });
+        });
+    }
+
+    /** Whether the game holds a chunk at the level of one that is loaded in full (whether or not the loading is done). */
+    private static boolean loadedInFull(ServerLevel level, ChunkPos pos) {
+        ChunkHolder holder = level.getChunkSource().chunkMap.getVisibleChunkIfPresent(pos.toLong());
+        return holder != null && holder.getTicketLevel() <= ChunkLevel.byStatus(FullChunkStatus.FULL);
     }
 
     /** The names of all block states a chunk's data lists, over all its sections. */

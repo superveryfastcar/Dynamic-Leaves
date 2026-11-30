@@ -27,6 +27,7 @@ import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.Surround;
+import io.github.superveryfastcar.dynamicleaves.world.LeafDistanceSync;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.SpotRule;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
@@ -97,6 +98,9 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       places: where there is no winter its leaves stay, where it is
  *       winter all year they stay off, and in a taiga they fall days
  *       before those in plains.</li>
+ *   <li><b>The players' games</b>: every new distance Dynamic Trees
+ *       works out for a leaf block that goes bare is passed on to the
+ *       players (the patch into Dynamic Trees).</li>
  * </ol>
  *
  * <h2>How the season is set</h2>
@@ -1694,5 +1698,81 @@ public final class BareBranchGameTests {
                 server.createCommandSourceStack().withLevel(level).withSuppressedOutput().withCallback((success, value) -> succeeded[0] = success),
                 "fillbiome " + box + " " + biome);
         check(succeeded[0], "the game lays " + biome + " over " + box);
+    }
+
+    // ------------------------------------------------------------------
+    // The players' games
+    // ------------------------------------------------------------------
+
+    /**
+     * Every new distance from its branch that Dynamic Trees works out for a
+     * leaf block of a kind that goes bare reaches the players who see it
+     * (since 0.8.2). The players' games draw a leaf spot's stage in autumn
+     * and spring by that distance, the same way the walker on the server
+     * swaps its blocks by it. Dynamic Trees writes the new distance without
+     * telling the players, and Dynamic Leaves' patch into Dynamic Trees
+     * ({@code mixin.DynamicLeavesBlockMixin}) passes it on.
+     *
+     * <p>Seen here through the patch's count of changes passed on
+     * ({@link LeafDistanceSync#passedOn}): the count goes up when an oak
+     * leaf block gets a new distance. It stays the same when the distance
+     * does not change, while the world is being generated, and for a bare
+     * block, which tells the players itself (the same answer as for a kind
+     * without a bare block: neither has a bare block of its own). A count
+     * that stays put for the oak means that the patch is not in place:
+     * Dynamic Trees changed, and the log says so when the game starts.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_rules")
+    public static void playersHearOfNewLeafDistances(GameTestHelper helper) {
+        Tree tree = Tree.plant(helper, "dynamictrees:oak", Tree.storedCode("dynamictrees:oak", 0));
+        try {
+            ServerLevel level = tree.level;
+            Map.Entry<BlockPos, BlockState> leaf = null;
+            for (Map.Entry<BlockPos, BlockState> spot : settle(tree).entrySet()) {
+                if (!(spot.getValue().getBlock() instanceof BareLeavesBlock)) {
+                    leaf = spot;
+                    break;
+                }
+            }
+            check(leaf != null, "the oak has a leaf block");
+            BlockPos pos = leaf.getKey();
+            BlockState right = leaf.getValue();
+            DynamicLeavesBlock oakLeaves = (DynamicLeavesBlock) right.getBlock();
+            BareLeavesBlock bare = Twins.bareOf(oakLeaves);
+            check(bare != null, "oak leaves have a bare block");
+            int distance = right.getValue(LeavesBlock.DISTANCE);
+            BlockState off = right.setValue(LeavesBlock.DISTANCE, distance == 1 ? 2 : distance - 1);
+
+            // An old distance is put in without telling anyone or anything, the way a
+            // player's game could hold one; Dynamic Trees then works out the right one.
+            level.setBlock(pos, off, Block.UPDATE_KNOWN_SHAPE);
+            long before = LeafDistanceSync.passedOn();
+            int worked = oakLeaves.updateHydro(level, pos, off, false);
+            check(worked == distance, "Dynamic Trees works out the distance again: " + worked + " (it was " + distance + ")");
+            check(level.getBlockState(pos).getValue(LeavesBlock.DISTANCE) == distance, "and writes it");
+            check(LeafDistanceSync.passedOn() > before, "the new distance is passed on to the players");
+
+            // Nothing new: Dynamic Trees writes nothing, and there is nothing to pass on.
+            long settled = LeafDistanceSync.passedOn();
+            oakLeaves.updateHydro(level, pos, level.getBlockState(pos), false);
+            check(LeafDistanceSync.passedOn() == settled, "a distance that did not change is not passed on");
+
+            // While the world is being generated nobody sees the land.
+            level.setBlock(pos, off, Block.UPDATE_KNOWN_SHAPE);
+            oakLeaves.updateHydro(level, pos, off, true);
+            check(level.getBlockState(pos).getValue(LeavesBlock.DISTANCE) == distance, "while the world is generated Dynamic Trees writes the distance too");
+            check(LeafDistanceSync.passedOn() == settled, "but it is not passed on");
+
+            // A bare block tells the players about its new distance itself, so the patch leaves it alone.
+            BlockState offBare = Twins.swap(off, bare);
+            level.setBlock(pos, offBare, Block.UPDATE_KNOWN_SHAPE);
+            bare.updateHydro(level, pos, offBare, false);
+            check(level.getBlockState(pos).getValue(LeavesBlock.DISTANCE) == distance, "a bare block gets its new distance");
+            check(LeafDistanceSync.passedOn() == settled, "and the patch does not pass it on a second time");
+            level.setBlock(pos, right, Block.UPDATE_KNOWN_SHAPE);
+        } finally {
+            tidy(tree);
+        }
+        helper.succeed();
     }
 }

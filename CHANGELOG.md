@@ -46,19 +46,68 @@ the trees look or when their leaves fall.
   and come most through autumn, Dynamic Trees' default (the code
   comments said late summer and early autumn); falling leaves look at
   nothing on days when leaves fall nowhere in the world.
-- 4 new game tests (83 in all): a taiga laid over half an oak loses its
-  leaves days before the plains half, with the walker and the leaf model
-  agreeing on every spot; quiet sections give the same recipes as block
-  by block; trees rest by their place's own year on real dates (a taiga
-  in its winter while plains grow, snowy plains that grow in the
-  calendar's summer and not in its spring); and new years of the places
-  make new leaf years. Old tests now also cover two windows of 3 and 9
-  days that share a short spell in the ratio of their lengths, every day
-  of a local winter bare in 120 random years, years that round to a
-  single season, and the counts of the status. The self test now
-  compares the leaf year of every biome between the player's game and
-  the server (the notes of 0.8.0 said it did; it compared only the
-  scene's place) and times quiet sections.
+- 4 new game tests (86 in all with those of 0.8.2): a taiga laid over
+  half an oak loses its leaves days before the plains half, with the
+  walker and the leaf model agreeing on every spot; quiet sections give
+  the same recipes as block by block; trees rest by their place's own
+  year on real dates (a taiga in its winter while plains grow, snowy
+  plains that grow in the calendar's summer and not in its spring); and
+  new years of the places make new leaf years. Old tests now also cover
+  two windows of 3 and 9 days that share a short spell in the ratio of
+  their lengths, every day of a local winter bare in 120 random years,
+  years that round to a single season, and the counts of the status. The
+  self test now compares the leaf year of every biome between the
+  player's game and the server (the notes of 0.8.0 said it did; it
+  compared only the scene's place) and times quiet sections.
+
+## 0.8.2
+
+The fixes from the code review of 2026-11-29 that were left for a closer
+look. Nothing changes in the settings or in how the trees look.
+
+- **Players' games know every leaf's distance from its branch.** In
+  autumn and spring a player's game draws each leaf spot's stage by how
+  far the leaf is from its branch, and the server swaps the real blocks
+  by the same number. Dynamic Trees works that number out anew whenever
+  a crown changes (a tree grows, a branch is cut), but writes it without
+  telling the players, because to Dynamic Trees a leaf looks the same at
+  any distance. So a player's game could keep an old number for months
+  and, when autumn came, draw a leaf as bare that the server still keeps
+  as a leaf block, or as leafy where the server has made it bare (and
+  the same in spring). Dynamic Leaves now passes every new number on to
+  the players who see the leaf, for every kind of leaves that goes bare.
+  This is the mod's first patch into Dynamic Trees (a mixin, after the
+  write in `DynamicLeavesBlock.updateHydro`). If a later Dynamic Trees
+  changes that code, the patch is left out, the log says so once at the
+  start, and everything works as in 0.8.1.
+- **`/dynamicleaves restore` no longer misses a chunk the game is
+  unloading.** Such a chunk is no longer among the chunks the game holds,
+  and the game may not have written its newest form yet, so the sweep
+  could read an older copy from disk. If that copy had no bare blocks the
+  chunk was passed over, and its bare blocks stayed when the mod was
+  taken out. The sweep now waits until the game has written it (at most
+  a minute, as for every chunk).
+- **`/dynamicleaves restore` also sweeps land that no region file names
+  yet.** Land the game made after the last save, and could not write
+  when the sweep began because its own work on that land was not done,
+  was in no region file and was never looked at. Once a world's region
+  files are done, the sweep now looks at every chunk the game holds once
+  more, and says so ("the region files are done, last the chunks the
+  game holds").
+- A region file shorter than its table of contents, which the game can
+  leave behind, is passed over quietly. It put a warning with the whole
+  error into the log.
+- The mod opens two parts of the game's chunk map for reading (an access
+  transformer): the chunks the game is unloading, and the list of chunks
+  it holds.
+- New game tests (82 now): every new distance of an oak leaf block is
+  passed on to the players, and none for an unchanged distance, during
+  world generation or for a bare block; the last pass of the restore
+  sweeps land that is made while the sweep goes through the region
+  files; stopping a sweep lets go of a chunk it is loading; and region
+  files cut short or empty name no chunk.
+- The self test now holds that the player's game has every leaf's
+  distance as the server has it (it allowed one in fifty to differ).
 
 ## 0.8.1
 
