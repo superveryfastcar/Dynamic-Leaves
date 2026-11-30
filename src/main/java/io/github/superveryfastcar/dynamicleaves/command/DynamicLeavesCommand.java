@@ -162,7 +162,11 @@ public final class DynamicLeavesCommand {
         return 1;
     }
 
-    /** Stops the sweep. */
+    /**
+     * Stops the sweep. If the bare blocks were switched on in the settings
+     * while it ran, they come back now, and the answer says so, as the
+     * sweep's own last words do when it finishes.
+     */
     private static int restoreStop(CommandSourceStack source) {
         if (!Restore.isRunning()) {
             source.sendSuccess(() -> Component.literal("No restore is running."), false);
@@ -170,8 +174,9 @@ public final class DynamicLeavesCommand {
         }
         Restore.Progress at = Restore.progress();
         Restore.stop();
+        String warning = Restore.bareBlocksBackWarning();
         source.sendSuccess(() -> Component.literal("Restore stopped after " + (at == null ? 0 : at.chunksVisited())
-                + " chunks. What was restored stays restored."), true);
+                + " chunks. What was restored stays restored." + (warning == null ? "" : " " + warning)), true);
         return 1;
     }
 
