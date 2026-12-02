@@ -466,20 +466,30 @@ public final class TreeSeasons implements SeasonManager {
     // ------------------------------------------------------------------
 
     /**
-     * Whether a sapling of Dynamic Trees rests now: it does not sprout, by
-     * itself or with bone meal (coolcritter22, 2026-12-02: "No, trees rest
-     * in winter"). A sapling rests exactly when a tree standing on its spot
-     * would: while Dynamic Leaves tells Dynamic Trees the season
-     * ({@link #install}), the setting {@code growthInWinter} is off, and the
-     * place rests now ({@link Place#resting}). The place is that of the
-     * block under the sapling, which becomes the tree's foot.
+     * Whether a sapling that grows into a tree of Dynamic Trees rests now:
+     * it does not sprout, by itself or with bone meal (coolcritter22,
+     * 2026-12-02: "No, trees rest in winter"). A sapling rests when a tree
+     * standing on its spot rests, that is while all of these hold:
+     * <ul>
+     *   <li>Dynamic Leaves tells Dynamic Trees the season
+     *       ({@link #install});</li>
+     *   <li>Dynamic Trees lets the season slow its trees at all (its own
+     *       setting {@code enableSeasonalGrowthFactor}, on unless changed;
+     *       with it off, Dynamic Trees never asks for the season and its
+     *       trees grow all winter, so its saplings may too);</li>
+     *   <li>the setting {@code growthInWinter} is off;</li>
+     *   <li>the place rests now ({@link Place#resting}). The place is that
+     *       of the block under the sapling, which becomes the tree's
+     *       foot.</li>
+     * </ul>
      *
-     * @param level the world, on a server or in a player's game
+     * @param level the world
      * @param pos   the sapling's spot
      * @return whether the sapling rests now
      */
     public static boolean saplingsRest(Level level, BlockPos pos) {
         return SeasonCompatibilityHandler.getSeasonManager() instanceof TreeSeasons
+                && DTConfigs.COMMON.enableSeasonalGrowth.get()
                 && !DynamicLeavesConfig.growthInWinter()
                 && placeAt(level, pos.below()).resting();
     }

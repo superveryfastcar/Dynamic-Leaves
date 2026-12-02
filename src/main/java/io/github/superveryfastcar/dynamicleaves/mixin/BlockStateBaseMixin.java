@@ -95,14 +95,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *
  * <h3>What it does</h3>
  * Whenever a leaf block of Dynamic Trees is put into the world on the
- * server (the game calls {@code onPlace} for every block that takes a
- * spot, also the ones a player's bone meal brings, which NeoForge holds
- * back and places after), the walker is told
- * ({@link LeafWalker#leafPlaced}); if the block is wrong by the leaf
- * calendar, its chunk is looked at first thing in the next tick. Swaps
- * within a pair (the walker's own) and new supply numbers of a block that
- * stays are left out: those are known already. Nothing else is touched,
- * and for any other block this costs one type check.
+ * server, or changes there (the game calls {@code onPlace} for every block
+ * that takes a spot and every change of a block's state, also for the
+ * blocks a player's bone meal brings, which NeoForge holds back and places
+ * after), the walker is told ({@link LeafWalker#leafPlaced}); if the block
+ * is wrong by the leaf calendar, its chunk is looked at first thing in the
+ * next tick. The walker leaves out what cannot make a block wrong: a swap
+ * within a pair (its own) and a change of a block that keeps its supply
+ * number. Nothing else is touched, and for any other block this costs one
+ * type check.
  */
 @Mixin(value = BlockBehaviour.BlockStateBase.class, priority = 1500)
 public abstract class BlockStateBaseMixin {
@@ -124,12 +125,13 @@ public abstract class BlockStateBaseMixin {
     protected abstract BlockState asState();
 
     /**
-     * Tells the walker of a leaf block of Dynamic Trees that has just been
-     * put into the world on the server.
+     * Tells the walker of a leaf block of Dynamic Trees (a bare block is one
+     * too) that has just been put into the world, or changed, on the server.
      *
      * @param level     the world
      * @param pos       the spot
-     * @param oldState  what stood there before
+     * @param oldState  what stood there before (the same block with other
+     *                  values when the block only changed)
      * @param moving    whether a piston moved the block there (leaf blocks
      *                  never are)
      * @param info      the patch's callback (unused)

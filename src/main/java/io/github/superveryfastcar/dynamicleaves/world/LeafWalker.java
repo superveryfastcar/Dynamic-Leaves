@@ -79,7 +79,9 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  *   <li><b>In the tick after a wrong leaf block of Dynamic Trees was put
  *       into the world</b> by any means ({@link #leafPlaced}, since 0.8.4,
  *       told by the game's own block placing): the first leaf of a sapling
- *       that sprouts, which has no bare block beside it.</li>
+ *       that sprouts, which has no bare block beside it, and a leaf or bare
+ *       block whose supply number Dynamic Trees changed, which may make the
+ *       other block of its pair the right one.</li>
  * </ul>
  *
  * <h2>Which chunks are in reach</h2>
@@ -440,12 +442,22 @@ public final class LeafWalker {
 
     /**
      * Told that a leaf block of Dynamic Trees has just been put into the
-     * world, by any means: a sapling that sprouts, a command, a tree shape
-     * placed whole. If it is wrong by the leaf calendar, its chunk is looked
-     * at first thing in the next tick ({@link #noticed}). A swap within a
-     * pair (the walker's own, the restore sweep's) and a new supply number of
-     * a block that stays are left out: those are known already, and the
-     * walker would only work them out a second time.
+     * world, or has changed: a sapling that sprouts, a command, a tree shape
+     * placed whole, a new supply number that Dynamic Trees worked out for a
+     * leaf or bare block that stays. If the block is wrong by the leaf
+     * calendar, its chunk is looked at first thing in the next tick
+     * ({@link #noticed}).
+     *
+     * <p>A supply number counts because the rule for a spot depends on it
+     * ({@link SpotRule#bare}): while a place's leaves fall in autumn or come
+     * back in spring, the spots of one crown change on different days by
+     * their supply numbers, so a block whose number changes may need to
+     * become the other block of its pair (found in the second review of
+     * 0.8.4). Only a swap within a pair (the
+     * walker's own, the restore sweep's, which keep the number) and a change
+     * of anything else of a block that stays are left out: those cannot make
+     * the block wrong, and the walker would only work them out a second
+     * time. Everything else costs one look at the rule.</p>
      *
      * @param level  the world
      * @param pos    the spot
@@ -455,7 +467,10 @@ public final class LeafWalker {
     public static void leafPlaced(ServerLevel level, BlockPos pos, BlockState state, BlockState before) {
         Block block = state.getBlock();
         Block old = before.getBlock();
-        if (old != block && old != Twins.twinOf(block)) {
+        boolean known = old == block
+                ? before.getValue(LeavesBlock.DISTANCE).intValue() == state.getValue(LeavesBlock.DISTANCE).intValue()
+                : old == Twins.twinOf(block);
+        if (!known) {
             noticed(level, pos, state);
         }
     }

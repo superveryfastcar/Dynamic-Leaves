@@ -108,7 +108,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       nothing lost, Dynamic Trees holds a bare crown exactly as it holds
  *       a crown in leaf, the ground under it is as bright as open land, a
  *       tree grows while its crown is bare, a sapling that sprouts where
- *       the leaves are bare is bare at once (since 0.8.4), a bare tree that
+ *       the leaves are bare is bare at once (since 0.8.4), so is a leaf
+ *       block whose supply number changes to one that is bare, a bare tree that
  *       is cut down drops no leaves, and the walker that swaps the blocks
  *       keeps to its limits,
  *       also for leaf blocks it was told about. Parts of an oak in other
@@ -747,6 +748,94 @@ public final class BareBranchGameTests {
                     check(now.getBlock() instanceof BareLeavesBlock, "two ticks later the young tree's leaf block is its bare block, found " + now);
                     check(TreeHelper.isBranch(level.getBlockState(sapling)) && TreeHelper.isRooty(level.getBlockState(soil)),
                             "and the young tree still stands");
+                } finally {
+                    tidyUp.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * A leaf block whose supply number changes to one the leaf calendar
+     * wants bare is swapped in the next tick (found in the second review of
+     * 0.8.4). The rule for a spot depends on its supply number: while a
+     * place's leaves fall or come back, the spots of one crown change on
+     * different days by their numbers. Dynamic Trees works out new numbers
+     * for the leaf blocks of a tree as it grows, and the walker heard of new
+     * leaf blocks but not of a block that only got a new number, so such a
+     * block kept the wrong look until the next step of the calendar.
+     *
+     * <p>Here the leaf calendar is held on a day of autumn or spring on which
+     * one supply number keeps an oak leaf block in plains and another wants
+     * its bare block, at the test's spot. Once the walker has finished its
+     * round on that day, a leaf block with the first number is put there:
+     * it is right, and brings nobody. Then its number is changed to the
+     * second: the walker must hear of it, and two ticks later the spot must
+     * hold the bare block with the new number.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_supply_change", timeoutTicks = 400)
+    public static void aLeafWhoseSupplyNumberChangesIsLookedAt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos spot = helper.absolutePos(new BlockPos(2, 3, 2));
+        String box = (spot.getX() - 2) + " " + (spot.getY() - 2) + " " + (spot.getZ() - 2) + " " + (spot.getX() + 2) + " "
+                + (spot.getY() + 2) + " " + (spot.getZ() + 2);
+        Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
+        check(oak != null && oak.isValid(), "Dynamic Trees has the oak");
+        BlockState leaf = oak.getLeavesProperties().getDynamicLeavesState();
+        check(Twins.bareOf(leaf.getBlock()) != null, "oak leaves have a bare block");
+        Runnable tidyUp = () -> {
+            LeafWalker.fixClock(null);
+            level.setBlock(spot, Blocks.AIR.defaultBlockState(), 2 | 16);
+        };
+        BlockState[] pair = new BlockState[2];
+        try {
+            fillBiome(level, box, "minecraft:plains");
+            // The first day, of autumn then spring, with a number that keeps the leaf block and one that wants the bare block.
+            search:
+            for (Season season : new Season[] {Season.AUTUMN, Season.SPRING}) {
+                for (int day = 0; day < YEAR.seasonLength(season); day++) {
+                    LeafWalker.fixClock(clockOn(season, day));
+                    for (int keep = 1; keep <= 7; keep++) {
+                        for (int bare = 1; bare <= 7; bare++) {
+                            BlockState kept = leaf.setValue(LeavesBlock.DISTANCE, keep);
+                            BlockState shed = leaf.setValue(LeavesBlock.DISTANCE, bare);
+                            if (LeafWalker.fit(level, spot, kept) == kept && LeafWalker.fit(level, spot, shed) != shed) {
+                                pair[0] = kept;
+                                pair[1] = shed;
+                                DynamicLeaves.LOGGER.info("Dynamic Leaves test: on {} day {} at {}, supply number {} keeps the leaf block and {} wants the bare block",
+                                        season, day, spot, keep, bare);
+                                break search;
+                            }
+                        }
+                    }
+                }
+            }
+            check(pair[0] != null, "on some day of autumn or spring one supply number keeps an oak leaf block in plains and another does not");
+        } catch (RuntimeException | Error failed) {
+            tidyUp.run();
+            throw failed;
+        }
+        LeafWalker walker = LeafWalker.of(level);
+        ChunkPos chunk = new ChunkPos(spot);
+        long rounds = walker.counters()[LeafWalker.ROUNDS];
+        // The clock just held starts a round of the walker in its next tick: the leaf block comes once that round is over.
+        whenWalkerIdle(helper, level, rounds, 100, tidyUp, () -> {
+            try {
+                level.setBlock(spot, pair[0], 2 | 16);
+                check(walker.urgentFrom(chunk) < 0, "a new leaf block that is right by the leaf calendar brings nobody");
+                level.setBlock(spot, pair[1], 2 | 16);
+                check(walker.urgentFrom(chunk) >= 0, "a new supply number that makes it wrong brings the walker");
+            } catch (RuntimeException | Error failed) {
+                tidyUp.run();
+                throw failed;
+            }
+            helper.runAfterDelay(2, () -> {
+                try {
+                    BlockState now = level.getBlockState(spot);
+                    check(now.getBlock() instanceof BareLeavesBlock
+                                    && now.getValue(LeavesBlock.DISTANCE).intValue() == pair[1].getValue(LeavesBlock.DISTANCE).intValue(),
+                            "two ticks later the spot holds the bare block with the new number, found " + now);
                 } finally {
                     tidyUp.run();
                 }
