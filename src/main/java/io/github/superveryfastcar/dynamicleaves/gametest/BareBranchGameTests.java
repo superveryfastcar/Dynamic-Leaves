@@ -10,8 +10,10 @@ import com.dtteam.dynamictrees.block.leaves.LeavesProperties;
 import com.dtteam.dynamictrees.block.leaves.ScruffyLeavesProperties;
 import com.dtteam.dynamictrees.tree.TreeHelper;
 import com.dtteam.dynamictrees.tree.species.Species;
+import io.github.superveryfastcar.calendar.api.Calendar;
 import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.calendar.api.Season;
+import io.github.superveryfastcar.calendar.api.ServerCalendar;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeavesConfig;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
@@ -30,6 +32,7 @@ import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.world.LeafDistanceSync;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.SpotRule;
+import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
@@ -42,6 +45,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
@@ -49,6 +53,7 @@ import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -59,6 +64,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
@@ -71,6 +82,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -83,7 +97,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * <ol>
  *   <li><b>The blocks</b>: every plain kind of leaves has a bare block,
  *       the two know each other, and a bare block is next to nothing for
- *       the game: no collision, no shade, no drops.</li>
+ *       the game: no collision, no shade, no drops. Birds fall through
+ *       it, also those of Fowl Play when it is loaded (since 0.8.4).</li>
  *   <li><b>The rule</b> for one spot, as arithmetic; the leaf model's
  *       memories, which must always give what is worked out afresh; its
  *       quiet sections, which must give what is worked out block by block
@@ -92,8 +107,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *   <li><b>Real trees</b>: an oak goes bare and gets its leaves back with
  *       nothing lost, Dynamic Trees holds a bare crown exactly as it holds
  *       a crown in leaf, the ground under it is as bright as open land, a
- *       tree grows bare in winter, a bare tree that is cut down drops no
- *       leaves, and the walker that swaps the blocks keeps to its limits,
+ *       tree grows while its crown is bare, a sapling that sprouts where
+ *       the leaves are bare is bare at once (since 0.8.4), so is a leaf
+ *       block whose supply number changes to one that is bare, a bare tree that
+ *       is cut down drops no leaves, and the walker that swaps the blocks
+ *       keeps to its limits,
  *       also for leaf blocks it was told about. Parts of an oak in other
  *       places: where there is no winter its leaves stay, where it is
  *       winter all year they stay off, and in a taiga they fall days
@@ -104,9 +122,13 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * </ol>
  *
  * <h2>How the season is set</h2>
- * The date of the test world is never touched. The walker is handed a
- * leaf calendar made by hand ({@link LeafWalker#fixClock}), and every
- * test hands the date back when it ends, also when it fails.
+ * The walker is handed a leaf calendar made by hand
+ * ({@link LeafWalker#fixClock}). The date of the test world is touched
+ * only where Dynamic Trees needs it, because it grows trees and sprouts
+ * saplings by the calendar ({@link #aTreeGrowsBareInWinter},
+ * {@link #aSproutingTreeIsBareWhereTheCalendarSaysSo}), each in a batch of
+ * its own. Every test hands the leaf calendar and the date back when it
+ * ends, also when it fails.
  *
  * <h2>Why some tests take several ticks</h2>
  * The game works out light on a thread of its own, and the walker mends a
@@ -487,6 +509,363 @@ public final class BareBranchGameTests {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
         }
         helper.succeed();
+    }
+
+    /**
+     * Birds do not stand on bare blocks (bug FP-2 of the 0.7.1 playtest:
+     * "Sparrow is floating mid air. When hit, starts acting normally
+     * again"). Fowl Play lets its birds, and the game's chickens and
+     * parrots, stand on top of every block that is a leaf block to the game
+     * (its patch on the game's collision shapes), and a bare block is one
+     * for Dynamic Trees' sake. So a bird perched on a crown kept standing
+     * where the leaves went bare, on nothing that can be seen, until
+     * something made it fly. Since 0.8.4 the patch
+     * {@code mixin.BlockStateBaseMixin} answers for bare blocks first.
+     *
+     * <p>Here a chicken (and with Fowl Play loaded, which the game tests do
+     * with {@code -Pdynamicleaves.withFowlPlay=true}, a sparrow, a pigeon
+     * and a duck, which Fowl Play lets stand on leaves as on a full block)
+     * stands on a small platform of oak leaves in summer, over a stone
+     * floor. Winter comes, the walker makes the leaves bare, and every bird
+     * falls through. Asked directly, a bare block has no collision for a
+     * bird above it either. The birds can neither fly nor walk during the
+     * test ({@link #keepInPlace}), so only the blocks under them decide
+     * where they end up. Before the fix, with Fowl Play 1.2.4, all four
+     * stayed standing. A run that asked for Fowl Play fails here if Fowl
+     * Play did not load.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_birds", skyAccess = true, timeoutTicks = 400)
+    public static void birdsFallThroughBareBlocks(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Block leaf = block("dynamictrees:oak_leaves");
+        BareLeavesBlock bare = Twins.bareOf(leaf);
+        check(bare != null, "oak leaves have a bare block");
+        BlockState leafState = leaf.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3);
+        BlockState bareState = Twins.swap(leafState, bare);
+        List<EntityType<?>> kinds = new ArrayList<>(List.of(EntityType.CHICKEN));
+        // A run that asked for Fowl Play (-Pdynamicleaves.withFowlPlay=true, which sets this property) must have it,
+        // or the test would pass with the chicken alone.
+        check(ModList.get().isLoaded("fowlplay") || !Boolean.getBoolean("dynamicleaves.dev.withFowlPlay"),
+                "the run asked for Fowl Play, so Fowl Play is loaded");
+        if (ModList.get().isLoaded("fowlplay")) {
+            for (String name : List.of("fowlplay:sparrow", "fowlplay:pigeon", "fowlplay:duck")) {
+                EntityType<?> kind = BuiltInRegistries.ENTITY_TYPE.getOptional(ResourceLocation.parse(name)).orElse(null);
+                check(kind != null, "Fowl Play is loaded and has the " + name);
+                kinds.add(kind);
+            }
+        }
+        // One platform of 3 by 3 leaves per bird, 3 blocks above a stone floor,
+        // in the four corners of the test's area.
+        List<BlockPos> middles = new ArrayList<>();
+        List<BlockPos> leaves = new ArrayList<>();
+        List<Entity> birds = new ArrayList<>();
+        Runnable tidyUp = () -> {
+            LeafWalker.fixClock(null);
+            for (Entity bird : birds) {
+                bird.discard();
+            }
+            for (BlockPos middle : middles) {
+                for (BlockPos spot : BlockPos.betweenClosed(middle.offset(-1, -3, -1), middle.offset(1, 0, 1))) {
+                    level.setBlock(spot, Blocks.AIR.defaultBlockState(), 2 | 16);
+                }
+            }
+        };
+        LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
+        try {
+            for (int i = 0; i < kinds.size(); i++) {
+                BlockPos middle = helper.absolutePos(new BlockPos(1 + 4 * (i % 2), 3, 1 + 4 * (i / 2)));
+                middles.add(middle);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        BlockPos spot = middle.offset(dx, 0, dz);
+                        // Flags 2 and 16: a leaf block in thin air would otherwise be removed by Dynamic Trees.
+                        level.setBlock(spot, leafState, 2 | 16);
+                        level.setBlock(spot.below(3), Blocks.STONE.defaultBlockState(), 2 | 16);
+                        leaves.add(spot);
+                    }
+                }
+                Entity bird = kinds.get(i).create(level);
+                check(bird != null, "a " + kinds.get(i) + " can be made");
+                bird.moveTo(middle.getX() + 0.5, middle.getY() + 1.0, middle.getZ() + 0.5, 0.0F, 0.0F);
+                if (bird instanceof Mob mob) {
+                    mob.setPersistenceRequired();
+                    keepInPlace(mob);
+                }
+                check(level.addFreshEntity(bird), name(bird) + " is in the world");
+                birds.add(bird);
+            }
+        } catch (RuntimeException | Error failed) {
+            tidyUp.run();
+            throw failed;
+        }
+        helper.runAfterDelay(20, () -> {
+            try {
+                for (int i = 0; i < birds.size(); i++) {
+                    Entity bird = birds.get(i);
+                    check(standsOn(bird, middles.get(i)), name(bird) + " stands on its leaves in summer (at "
+                            + bird.position() + ", on the ground: " + bird.onGround() + ")");
+                }
+                LeafWalker.fixClock(clockOn(Season.WINTER, 3));
+                check(walk(level, leaves) == leaves.size(), "in winter the walker makes all " + leaves.size() + " leaves bare");
+                check(leaves.stream().allMatch(spot -> level.getBlockState(spot).getBlock() instanceof BareLeavesBlock), "they are bare blocks now");
+            } catch (RuntimeException | Error failed) {
+                tidyUp.run();
+                throw failed;
+            }
+            helper.runAfterDelay(60, () -> {
+                try {
+                    // Every bird is looked at before the test fails, so that the
+                    // log names all that stood on bare blocks.
+                    List<String> wrong = new ArrayList<>();
+                    for (int i = 0; i < birds.size(); i++) {
+                        Entity bird = birds.get(i);
+                        BlockPos middle = middles.get(i);
+                        if (standsOn(bird, middle) || bird.getY() >= middle.getY()) {
+                            // Kept short: the game writes the failure into a book, whose pages hold 1024 characters.
+                            wrong.add(name(bird) + " has not fallen through (" + String.format(Locale.ROOT, "%.2f", bird.getY() - middle.getY())
+                                    + " above the bare blocks, on the ground: " + bird.onGround() + ")");
+                        }
+                        // Asked directly, for a bird of the same kind just above a bare block.
+                        Entity above = bird.getType().create(level);
+                        check(above != null, "another " + name(bird) + " can be made");
+                        above.moveTo(middle.getX() + 0.5, middle.getY() + 1.0, middle.getZ() + 0.5, 0.0F, 0.0F);
+                        VoxelShape shape = bareState.getCollisionShape(level, middle, CollisionContext.of(above));
+                        if (!shape.isEmpty()) {
+                            wrong.add(name(bird) + " finds a floor " + shape.max(Direction.Axis.Y) + " high in a bare block");
+                        }
+                    }
+                    check(wrong.isEmpty(), "birds fall through bare blocks: " + String.join("; ", wrong));
+                } finally {
+                    tidyUp.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * Keeps a bird of the test where it was put, so that only the blocks
+     * under it decide where it ends up: it can neither take off nor walk
+     * off its platform, but it still falls. Fowl Play's birds take off only
+     * with at least 1.5 health ({@code FlyingBirdEntity.canStartFlying}), and
+     * a bird in the air stands on nothing, so each gets 1; a fall of three
+     * blocks does not hurt it. With no speed of its own it cannot walk.
+     *
+     * @param bird a bird just made, not yet in the world
+     */
+    private static void keepInPlace(Mob bird) {
+        bird.setHealth(1.0F);
+        for (Holder<Attribute> speed : List.of(Attributes.MOVEMENT_SPEED, Attributes.FLYING_SPEED)) {
+            AttributeInstance value = bird.getAttribute(speed);
+            if (value != null) {
+                value.setBaseValue(0.0);
+            }
+        }
+    }
+
+    /** Whether a bird stands on the platform of leaves (or bare blocks) around a middle spot. */
+    private static boolean standsOn(Entity bird, BlockPos middle) {
+        double above = bird.getY() - middle.getY();
+        return bird.onGround() && above >= 0.4 && above <= 1.01
+                && Math.abs(bird.getX() - (middle.getX() + 0.5)) < 1.5 && Math.abs(bird.getZ() - (middle.getZ() + 0.5)) < 1.5;
+    }
+
+    /** The name of an entity's kind, for the log. */
+    private static String name(Entity entity) {
+        return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+    }
+
+    /**
+     * A tree that sprouts where the leaf calendar wants bare blocks is bare
+     * at once (bug DL-7 of the 0.7.1 playtest: "a bonemealed acorn (dynamic
+     * trees) has invisible leaves in winter. shouldnt have leaves at
+     * all!"). When a sapling sprouts, Dynamic Trees puts the young tree's
+     * first leaf block straight into the world, and with no bare block
+     * beside it nothing told the walker: the leaf block stood until the
+     * next step of the leaf calendar, drawn as bare twigs but with the
+     * outline of a whole leaf block.
+     *
+     * <p>Here a sapling sprouts on the first day of spring, when every spot
+     * in plains is still bare or in bud and saplings may sprout. The leaf
+     * calendar is held there ({@link LeafWalker#fixClock}), and the walker
+     * has finished its round before the sapling sprouts, so only the new
+     * leaf block itself can bring the walker. Two ticks later the young
+     * tree's leaf block must be its bare block.</p>
+     *
+     * <p>The test changes the date of the test world, so it has a batch of
+     * its own; the date, the clock and the blocks are put back when it
+     * ends, also when it fails.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_sprouting", timeoutTicks = 400)
+    public static void aSproutingTreeIsBareWhereTheCalendarSaysSo(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        long today = calendar.date().epochDay();
+        Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
+        check(oak != null && oak.isValid() && oak.getSapling().isPresent(), "Dynamic Trees has the oak and its sapling");
+        BlockPos soil = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos sapling = soil.above();
+        BlockPos leaf = sapling.above();
+        String box = (soil.getX() - 2) + " " + soil.getY() + " " + (soil.getZ() - 2) + " " + (soil.getX() + 2) + " " + (soil.getY() + 4)
+                + " " + (soil.getZ() + 2);
+        Runnable tidyUp = () -> {
+            LeafWalker.fixClock(null);
+            calendar.setEpochDay(today);
+            for (BlockPos spot : List.of(leaf, sapling, soil)) {
+                level.setBlock(spot, Blocks.AIR.defaultBlockState(), 2 | 16);
+            }
+        };
+        long rounds = LeafWalker.of(level).counters()[LeafWalker.ROUNDS];
+        try {
+            calendar.setDate(calendar.date().year(), Season.SPRING, 1);
+            fillBiome(level, box, "minecraft:plains");
+            LeafWalker.fixClock(clockOn(Season.SPRING, 0));
+            level.setBlock(soil, Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        } catch (RuntimeException | Error failed) {
+            tidyUp.run();
+            throw failed;
+        }
+        // The new clock starts a round of the walker in its next tick: the sapling sprouts once that round is over.
+        whenWalkerIdle(helper, level, rounds, 100, tidyUp, () -> {
+            try {
+                BlockState leafState = oak.getLeavesProperties().getDynamicLeavesState();
+                check(Twins.bareOf(leafState.getBlock()) != null, "oak leaves have a bare block");
+                check(LeafWalker.fit(level, leaf, leafState) != leafState,
+                        "on the first day of spring the leaf calendar wants a bare block where the young tree's leaf will be");
+                level.setBlock(sapling, oak.getSapling().get().defaultBlockState(), 3);
+                check(!TreeSeasons.saplingsRest(level, sapling), "on the first day of spring a sapling in plains may sprout");
+                check(oak.transitionToTree(level, sapling), "the sapling sprouts");
+                BlockState placed = level.getBlockState(leaf);
+                check(placed.getBlock() instanceof DynamicLeavesBlock, "Dynamic Trees puts a leaf block on the young tree, found " + placed);
+                check(LeafWalker.of(level).urgentFrom(new ChunkPos(leaf)) >= 0, "the walker has heard of the new leaf block");
+            } catch (RuntimeException | Error failed) {
+                tidyUp.run();
+                throw failed;
+            }
+            helper.runAfterDelay(2, () -> {
+                try {
+                    BlockState now = level.getBlockState(leaf);
+                    check(now.getBlock() instanceof BareLeavesBlock, "two ticks later the young tree's leaf block is its bare block, found " + now);
+                    check(TreeHelper.isBranch(level.getBlockState(sapling)) && TreeHelper.isRooty(level.getBlockState(soil)),
+                            "and the young tree still stands");
+                } finally {
+                    tidyUp.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * A leaf block whose supply number changes to one the leaf calendar
+     * wants bare is swapped in the next tick (found in the second review of
+     * 0.8.4). The rule for a spot depends on its supply number: while a
+     * place's leaves fall or come back, the spots of one crown change on
+     * different days by their numbers. Dynamic Trees works out new numbers
+     * for the leaf blocks of a tree as it grows, and the walker heard of new
+     * leaf blocks but not of a block that only got a new number, so such a
+     * block kept the wrong look until the next step of the calendar.
+     *
+     * <p>Here the leaf calendar is held on a day of autumn or spring on which
+     * one supply number keeps an oak leaf block in plains and another wants
+     * its bare block, at the test's spot. Once the walker has finished its
+     * round on that day, a leaf block with the first number is put there:
+     * it is right, and brings nobody. Then its number is changed to the
+     * second: the walker must hear of it, and two ticks later the spot must
+     * hold the bare block with the new number.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_supply_change", timeoutTicks = 400)
+    public static void aLeafWhoseSupplyNumberChangesIsLookedAt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos spot = helper.absolutePos(new BlockPos(2, 3, 2));
+        String box = (spot.getX() - 2) + " " + (spot.getY() - 2) + " " + (spot.getZ() - 2) + " " + (spot.getX() + 2) + " "
+                + (spot.getY() + 2) + " " + (spot.getZ() + 2);
+        Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
+        check(oak != null && oak.isValid(), "Dynamic Trees has the oak");
+        BlockState leaf = oak.getLeavesProperties().getDynamicLeavesState();
+        check(Twins.bareOf(leaf.getBlock()) != null, "oak leaves have a bare block");
+        Runnable tidyUp = () -> {
+            LeafWalker.fixClock(null);
+            level.setBlock(spot, Blocks.AIR.defaultBlockState(), 2 | 16);
+        };
+        BlockState[] pair = new BlockState[2];
+        try {
+            fillBiome(level, box, "minecraft:plains");
+            // The first day, of autumn then spring, with a number that keeps the leaf block and one that wants the bare block.
+            search:
+            for (Season season : new Season[] {Season.AUTUMN, Season.SPRING}) {
+                for (int day = 0; day < YEAR.seasonLength(season); day++) {
+                    LeafWalker.fixClock(clockOn(season, day));
+                    for (int keep = 1; keep <= 7; keep++) {
+                        for (int bare = 1; bare <= 7; bare++) {
+                            BlockState kept = leaf.setValue(LeavesBlock.DISTANCE, keep);
+                            BlockState shed = leaf.setValue(LeavesBlock.DISTANCE, bare);
+                            if (LeafWalker.fit(level, spot, kept) == kept && LeafWalker.fit(level, spot, shed) != shed) {
+                                pair[0] = kept;
+                                pair[1] = shed;
+                                DynamicLeaves.LOGGER.info("Dynamic Leaves test: on {} day {} at {}, supply number {} keeps the leaf block and {} wants the bare block",
+                                        season, day, spot, keep, bare);
+                                break search;
+                            }
+                        }
+                    }
+                }
+            }
+            check(pair[0] != null, "on some day of autumn or spring one supply number keeps an oak leaf block in plains and another does not");
+        } catch (RuntimeException | Error failed) {
+            tidyUp.run();
+            throw failed;
+        }
+        LeafWalker walker = LeafWalker.of(level);
+        ChunkPos chunk = new ChunkPos(spot);
+        long rounds = walker.counters()[LeafWalker.ROUNDS];
+        // The clock just held starts a round of the walker in its next tick: the leaf block comes once that round is over.
+        whenWalkerIdle(helper, level, rounds, 100, tidyUp, () -> {
+            try {
+                level.setBlock(spot, pair[0], 2 | 16);
+                check(walker.urgentFrom(chunk) < 0, "a new leaf block that is right by the leaf calendar brings nobody");
+                level.setBlock(spot, pair[1], 2 | 16);
+                check(walker.urgentFrom(chunk) >= 0, "a new supply number that makes it wrong brings the walker");
+            } catch (RuntimeException | Error failed) {
+                tidyUp.run();
+                throw failed;
+            }
+            helper.runAfterDelay(2, () -> {
+                try {
+                    BlockState now = level.getBlockState(spot);
+                    check(now.getBlock() instanceof BareLeavesBlock
+                                    && now.getValue(LeavesBlock.DISTANCE).intValue() == pair[1].getValue(LeavesBlock.DISTANCE).intValue(),
+                            "two ticks later the spot holds the bare block with the new number, found " + now);
+                } finally {
+                    tidyUp.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * Runs something once the walker has started a new round and has no
+     * chunk left to look at in it, looking once a tick. If that has not
+     * happened after so many ticks, the test fails (after tidying up).
+     *
+     * @param rounds how many rounds the walker had started before
+     * @param ticks  how many ticks to wait at most
+     * @param tidyUp what puts the test's changes back, run before it fails
+     * @param then   what to run once the walker is idle
+     */
+    private static void whenWalkerIdle(GameTestHelper helper, ServerLevel level, long rounds, int ticks, Runnable tidyUp,
+                                       Runnable then) {
+        LeafWalker walker = LeafWalker.of(level);
+        if (walker.counters()[LeafWalker.ROUNDS] > rounds && walker.pending() == 0) {
+            then.run();
+            return;
+        }
+        if (ticks <= 0) {
+            tidyUp.run();
+            throw failure("the walker did not finish a new round: " + walker.pending() + " chunks still to look at");
+        }
+        helper.runAfterDelay(1, () -> whenWalkerIdle(helper, level, rounds, ticks - 1, tidyUp, then));
     }
 
     // ------------------------------------------------------------------
@@ -959,14 +1338,25 @@ public final class BareBranchGameTests {
     }
 
     /**
-     * A young oak on good soil grows through the winter. What Dynamic
-     * Trees puts into the bare crown while it grows is bare a tick later,
-     * without anybody looking at the chunk; so is a leaf block that
-     * something else puts into the crown. No twig is lost.
+     * A young oak on good soil grows while the leaf calendar has its crown
+     * bare (as at the start of spring, or in winter with the setting
+     * {@code growthInWinter} on). What Dynamic Trees puts into the bare
+     * crown while it grows is bare a tick later, without anybody looking at
+     * the chunk; so is a leaf block that something else puts into the
+     * crown. No twig is lost.
+     *
+     * <p>The walker goes by a winter's leaf calendar made by hand. Dynamic
+     * Trees grows the oak by the calendar's date, which Dynamic Leaves
+     * tells it as the season, so the date is midsummer while the oak grows
+     * (in a batch of its own) and is put back right after. Before 0.8.4 the
+     * test took the test world's own date, and failed whenever that was in
+     * winter, when trees rest.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_bare_growth", skyAccess = true, timeoutTicks = 200)
     public static void aTreeGrowsBareInWinter(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        long today = calendar.date().epochDay();
         LeafWalker walker = LeafWalker.of(level);
         LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
         Tree tree = Tree.plant(helper, "dynamictrees:oak", Tree.storedCode("dynamictrees:oak", 1000), 15);
@@ -980,15 +1370,20 @@ public final class BareBranchGameTests {
             check(walk(level, young.keySet()) == young.size(), "the young oak goes bare");
             counted[0] = walker.counters();
             int grownAsLeaf = 0;
-            for (int pulse = 0; pulse < 120; pulse++) {
-                TreeHelper.growPulse(level, tree.root);
+            calendar.setDate(calendar.date().year(), Season.SUMMER, 7);
+            try {
+                for (int pulse = 0; pulse < 120; pulse++) {
+                    TreeHelper.growPulse(level, tree.root);
+                }
+            } finally {
+                calendar.setEpochDay(today);
             }
             Map<BlockPos, BlockState> grown = crown(tree);
             grownAsLeaf = grown.size() - bareCount(grown.values());
             int wood = support(tree).size();
-            check(wood > woodBefore[0], "the oak grew in winter: " + woodBefore[0] + " pieces of wood before, " + wood + " after");
+            check(wood > woodBefore[0], "the oak grew with a bare crown: " + woodBefore[0] + " pieces of wood before, " + wood + " after");
             check(grown.size() > young.size(), "and its crown with it: " + young.size() + " spots before, " + grown.size() + " after");
-            DynamicLeaves.LOGGER.info("Dynamic Leaves test: a young oak grew from {} to {} pieces of wood and from {} to {} crown spots in winter; {} spots were put down as leaf blocks",
+            DynamicLeaves.LOGGER.info("Dynamic Leaves test: a young oak grew from {} to {} pieces of wood and from {} to {} crown spots with a bare crown; {} spots were put down as leaf blocks",
                     woodBefore[0], wood, young.size(), grown.size(), grownAsLeaf);
         } catch (RuntimeException | Error failed) {
             tidy(tree);

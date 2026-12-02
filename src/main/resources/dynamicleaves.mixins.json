@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "io.github.superveryfastcar.dynamicleaves.mixin.DynamicLeavesMixinPlugin",
   "mixins": [
+    "BlockStateBaseMixin",
     "DynamicLeavesBlockMixin"
   ],
   "injectors": {

@@ -60,8 +60,9 @@ import net.minecraft.world.level.biome.Biome;
  *   <li><b>In its local winter</b> a tree rests: all three factors are 0.
  *       Nothing grows, no seed falls from a crown by itself, and fruit that
  *       still hangs withers (Dynamic Trees takes fruit away once it is well
- *       out of its season). A place without a local winter (a beach) never
- *       rests.</li>
+ *       out of its season). A sapling does not sprout, by itself or with
+ *       bone meal ({@link #saplingsRest}, {@link RestingSaplings}; since
+ *       0.8.4). A place without a local winter (a beach) never rests.</li>
  *   <li><b>Where it is winter all year</b> (snowy plains, snowy taiga,
  *       groves) trees grow in the calendar's summer and rest the rest of
  *       the year (coolcritter22, 2026-11-29); there the season number is
@@ -463,6 +464,35 @@ public final class TreeSeasons implements SeasonManager {
     // ------------------------------------------------------------------
     // The three factors
     // ------------------------------------------------------------------
+
+    /**
+     * Whether a sapling that grows into a tree of Dynamic Trees rests now:
+     * it does not sprout, by itself or with bone meal (coolcritter22,
+     * 2026-12-02: "No, trees rest in winter"). A sapling rests when a tree
+     * standing on its spot rests, that is while all of these hold:
+     * <ul>
+     *   <li>Dynamic Leaves tells Dynamic Trees the season
+     *       ({@link #install});</li>
+     *   <li>Dynamic Trees lets the season slow its trees at all (its own
+     *       setting {@code enableSeasonalGrowthFactor}, on unless changed;
+     *       with it off, Dynamic Trees never asks for the season and its
+     *       trees grow all winter, so its saplings may too);</li>
+     *   <li>the setting {@code growthInWinter} is off;</li>
+     *   <li>the place rests now ({@link Place#resting}). The place is that
+     *       of the block under the sapling, which becomes the tree's
+     *       foot.</li>
+     * </ul>
+     *
+     * @param level the world
+     * @param pos   the sapling's spot
+     * @return whether the sapling rests now
+     */
+    public static boolean saplingsRest(Level level, BlockPos pos) {
+        return SeasonCompatibilityHandler.getSeasonManager() instanceof TreeSeasons
+                && DTConfigs.COMMON.enableSeasonalGrowth.get()
+                && !DynamicLeavesConfig.growthInWinter()
+                && placeAt(level, pos.below()).resting();
+    }
 
     /**
      * How fast a tree grows, from 0 (not at all) to 1.

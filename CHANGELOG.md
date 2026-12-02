@@ -3,6 +3,111 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.8.4
+
+Fixes from the 0.7.1 playtest (2026-12-02).
+
+- **Birds no longer stand in the air where a crown went bare.** Fowl
+  Play lets its birds, and the game's chickens and parrots, stand on top
+  of every block that is a leaf block to the game, and a bare block is
+  one, for Dynamic Trees' sake. So a sparrow perched on a crown when its
+  leaves fell kept standing on nothing that can be seen, until something
+  made it fly (bug FP-2 of the playtest: "Sparrow is floating mid air").
+  Bare blocks now hold nobody up, whatever another mod says about
+  leaves: a bird perched where the leaves go bare falls, and Fowl Play's
+  birds take off once they have fallen more than a block. Leafy crowns
+  are not changed, so birds still perch on them. This is the mod's first
+  patch into the game itself (`BlockStateBaseMixin`): for a bare block
+  the game's collision shape is the bare block's own (none). The patch
+  wraps the whole method, so its answer comes before Fowl Play's patch
+  and any other mod's, whatever their priority, and a Fowl Play update
+  cannot bring the bug back that way.
+- **A sapling that sprouts where the leaves are bare is bare at once.**
+  When a sapling of Dynamic Trees sprouts, Dynamic Trees puts the young
+  tree's first leaf block straight into the world, and nothing swapped it
+  for its bare block until the next step of the leaf calendar: drawn as
+  bare twigs but with the outline of a whole leaf block (bug DL-7: "a
+  bonemealed acorn has invisible leaves in winter"). The walker now
+  hears of every leaf block of Dynamic Trees put into the world (a second
+  patch in `BlockStateBaseMixin`) and puts a wrong one right in the next
+  tick; that also covers Dynamic Trees' commands and tree shapes. It also
+  hears of a leaf or bare block that gets a new supply number from
+  Dynamic Trees (as a tree grows): while leaves fall or come back, the
+  spots of a crown change on different days by their numbers, so such a
+  block can need the other look, which it used to get only at the next
+  step of the leaf calendar.
+- **Saplings rest in winter** (coolcritter22's answer on DL-7: "No, trees
+  rest in winter"). While a sapling's place is in its winter, bone meal
+  does nothing on it: none is used up, and the player reads "Saplings
+  rest in winter" above the hotbar. A dispenser's bone meal does nothing
+  either. Nor does the sapling sprout by itself: a sapling of Dynamic
+  Trees used to turn into a young tree about a minute after it was
+  planted, in any season, so without this a sapling bone meal could not
+  move would have sprouted a minute later anyway. In spring both work
+  again. Where it is winter all year, saplings wait for the calendar's
+  summer, as the trees do; where there is no winter (deserts, jungles)
+  nothing changes. With `growthInWinter` on, saplings grow in winter too,
+  and so they do when Dynamic Trees' own `enableSeasonalGrowthFactor` is
+  off (its trees then grow all winter).
+  - The same goes for the game's own saplings that Dynamic Trees turns
+    into its trees when they grow (its setting `replaceVanillaSaplings`,
+    which the pack turns on; for a sapling planted while crouching, put
+    there by a command or a structure, or planted before the setting was
+    on). In winter they take no bone meal and stay saplings when they
+    would grow. Without this such a sapling simply vanished in winter:
+    Dynamic Trees takes the sapling away before it plants its young
+    tree, and the young tree was refused.
+  - Only the server decides whether a sapling rests, because the rule
+    rests on settings each game reads from its own files. So the hand
+    swings as for any use of bone meal, and the hint says why nothing
+    grew.
+- The world settings file (`config/dynamicleaves-common.toml`) is
+  rewritten once when the game starts, because the description of
+  `growthInWinter` now names the saplings (the log says "Correcting"). The
+  values in it stay as they are, and NeoForge keeps a copy of the old
+  file.
+- 5 new game tests (95 in all):
+  - A chicken, and with Fowl Play loaded a sparrow, a pigeon and a duck,
+    stand on a platform of oak leaves in summer; winter comes, the walker
+    makes the leaves bare, and every bird falls through. Before the fix,
+    with Fowl Play 1.2.4, all four stayed standing: 0.75 blocks above the
+    bare blocks, the duck a full block.
+  - A sapling sprouts on a day when the leaf calendar wants a bare block
+    where its leaf goes: two ticks later the leaf is the bare block.
+    Before the fix it was still the leaf block.
+  - An oak sapling in winter in plains takes no bone meal (none used up,
+    the hint heard once, a dispenser's bone meal kept) and does not sprout
+    at its random ticks; with `growthInWinter` on, with Dynamic Trees'
+    seasonal growth off, in a desert, and in spring it sprouts. Without the
+    new rest it sprouted at once.
+  - With `replaceVanillaSaplings` on, the game's oak sapling in winter in
+    plains takes no bone meal and stays a sapling when the game grows it;
+    in spring the same growing makes it a young tree of Dynamic Trees.
+    Without the fix the sapling was gone (air).
+  - A leaf block whose supply number changes to one the leaf calendar
+    wants bare is the bare block two ticks later. Before the fix the
+    walker did not hear of it.
+- The game tests now run with Fowl Play too:
+  `./gradlew runGameTestServer -Pdynamicleaves.withFowlPlay=true`, also
+  in the GitHub checks. Fowl Play and the two mods it needs
+  (SmartBrainLib, YACL) are downloaded from Modrinth for that run only
+  and never go into the jar. A run that asks for Fowl Play fails if Fowl
+  Play did not load, instead of passing without its birds.
+- The game test of a tree growing while its crown is bare
+  (`aTreeGrowsBareInWinter`) no longer takes the test world's own date:
+  Dynamic Trees grows trees by the calendar, so it failed whenever that
+  date was in winter. It sets midsummer while the oak grows.
+- The game tests' log reader (`LogLines`) left settings behind on the
+  mod's logger, and every test that ran after the one using it wrote
+  nothing to the log, not even why a check did not hold. It now takes
+  them away when it closes.
+- The game test of `/dynamicleaves restore` and its stop
+  (`theRestoreCommandRunsAndStops`) failed once on GitHub: it ran out of
+  ticks (20,000, about three seconds on a test server, which does not wait
+  between ticks) while it still waited for NeoForge's file watcher. Its
+  limit is now far above its waits in real time, as for the sweep's other
+  tests.
+
 ## 0.8.3
 
 Fixes from a second review of 0.8.0 (2026-11-30). Nothing changes in how
