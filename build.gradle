@@ -35,6 +35,28 @@ repositories {
     flatDir {
         dirs 'libs'
     }
+    // Modrinth serves every file uploaded to it as a Maven dependency named
+    // maven.modrinth:<project>:<file id>. Only used for the mods that the
+    // game tests with Fowl Play load (see below); the filter keeps Gradle
+    // from asking Modrinth for anything else.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "Modrinth"
+                url = "https://api.modrinth.com/maven"
+            }
+        }
+        filter {
+            includeGroup "maven.modrinth"
+        }
+    }
+}
+
+// Mods that are only loaded in the development game, never compiled against
+// and never asked for by the built jar.
+configurations {
+    localRuntime
+    runtimeClasspath.extendsFrom localRuntime
 }
 
 dependencies {
@@ -50,6 +72,16 @@ dependencies {
     // are loaded only when Distant Horizons is installed
     // (compat.DistantHorizonsLink).
     compileOnly "com.seibel.distanthorizons:distanthorizons-api:${distant_horizons_version}"
+
+    // Fowl Play, with SmartBrainLib and YACL, which it needs: loaded in the
+    // development game only when asked for, for the game tests that check
+    // Dynamic Leaves with Fowl Play's birds:
+    //   ./gradlew runGameTestServer -Pdynamicleaves.withFowlPlay=true
+    if (project.findProperty('dynamicleaves.withFowlPlay') == 'true') {
+        localRuntime "maven.modrinth:fowlplay:${fowlplay_file}"
+        localRuntime "maven.modrinth:smartbrainlib:${smartbrainlib_file}"
+        localRuntime "maven.modrinth:yacl:${yacl_file}"
+    }
 }
 
 neoForge {

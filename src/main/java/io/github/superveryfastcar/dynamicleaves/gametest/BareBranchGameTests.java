@@ -42,6 +42,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
@@ -49,6 +50,7 @@ import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -59,6 +61,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
@@ -71,6 +79,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -487,6 +498,165 @@ public final class BareBranchGameTests {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
         }
         helper.succeed();
+    }
+
+    /**
+     * Birds do not stand on bare blocks (bug FP-2 of the 0.7.1 playtest:
+     * "Sparrow is floating mid air. When hit, starts acting normally
+     * again"). Fowl Play lets its birds, and the game's chickens and
+     * parrots, stand on top of every block that is a leaf block to the game
+     * (its patch on the game's collision shapes), and a bare block is one
+     * for Dynamic Trees' sake. So a bird perched on a crown kept standing
+     * where the leaves went bare, on nothing that can be seen, until
+     * something made it fly. Since 0.8.4 the patch
+     * {@code mixin.BlockStateBaseMixin} answers for bare blocks first.
+     *
+     * <p>Here a chicken (and with Fowl Play loaded, which the game tests do
+     * with {@code -Pdynamicleaves.withFowlPlay=true}, a sparrow, a pigeon
+     * and a duck, which Fowl Play lets stand on leaves as on a full block)
+     * stands on a small platform of oak leaves in summer, over a stone
+     * floor. Winter comes, the walker makes the leaves bare, and every bird
+     * falls through. Asked directly, a bare block has no collision for a
+     * bird above it either. The birds can neither fly nor walk during the
+     * test ({@link #keepInPlace}), so only the blocks under them decide
+     * where they end up. Before the fix, with Fowl Play 1.2.4, all four
+     * stayed standing.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_birds", skyAccess = true, timeoutTicks = 400)
+    public static void birdsFallThroughBareBlocks(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        Block leaf = block("dynamictrees:oak_leaves");
+        BareLeavesBlock bare = Twins.bareOf(leaf);
+        check(bare != null, "oak leaves have a bare block");
+        BlockState leafState = leaf.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3);
+        BlockState bareState = Twins.swap(leafState, bare);
+        List<EntityType<?>> kinds = new ArrayList<>(List.of(EntityType.CHICKEN));
+        if (ModList.get().isLoaded("fowlplay")) {
+            for (String name : List.of("fowlplay:sparrow", "fowlplay:pigeon", "fowlplay:duck")) {
+                EntityType<?> kind = BuiltInRegistries.ENTITY_TYPE.getOptional(ResourceLocation.parse(name)).orElse(null);
+                check(kind != null, "Fowl Play is loaded and has the " + name);
+                kinds.add(kind);
+            }
+        }
+        // One platform of 3 by 3 leaves per bird, 3 blocks above a stone floor,
+        // in the four corners of the test's area.
+        List<BlockPos> middles = new ArrayList<>();
+        List<BlockPos> leaves = new ArrayList<>();
+        List<Entity> birds = new ArrayList<>();
+        Runnable tidyUp = () -> {
+            LeafWalker.fixClock(null);
+            for (Entity bird : birds) {
+                bird.discard();
+            }
+            for (BlockPos middle : middles) {
+                for (BlockPos spot : BlockPos.betweenClosed(middle.offset(-1, -3, -1), middle.offset(1, 0, 1))) {
+                    level.setBlock(spot, Blocks.AIR.defaultBlockState(), 2 | 16);
+                }
+            }
+        };
+        LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
+        try {
+            for (int i = 0; i < kinds.size(); i++) {
+                BlockPos middle = helper.absolutePos(new BlockPos(1 + 4 * (i % 2), 3, 1 + 4 * (i / 2)));
+                middles.add(middle);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        BlockPos spot = middle.offset(dx, 0, dz);
+                        // Flags 2 and 16: a leaf block in thin air would otherwise be removed by Dynamic Trees.
+                        level.setBlock(spot, leafState, 2 | 16);
+                        level.setBlock(spot.below(3), Blocks.STONE.defaultBlockState(), 2 | 16);
+                        leaves.add(spot);
+                    }
+                }
+                Entity bird = kinds.get(i).create(level);
+                check(bird != null, "a " + kinds.get(i) + " can be made");
+                bird.moveTo(middle.getX() + 0.5, middle.getY() + 1.0, middle.getZ() + 0.5, 0.0F, 0.0F);
+                if (bird instanceof Mob mob) {
+                    mob.setPersistenceRequired();
+                    keepInPlace(mob);
+                }
+                check(level.addFreshEntity(bird), name(bird) + " is in the world");
+                birds.add(bird);
+            }
+        } catch (RuntimeException | Error failed) {
+            tidyUp.run();
+            throw failed;
+        }
+        helper.runAfterDelay(20, () -> {
+            try {
+                for (int i = 0; i < birds.size(); i++) {
+                    Entity bird = birds.get(i);
+                    check(standsOn(bird, middles.get(i)), name(bird) + " stands on its leaves in summer (at "
+                            + bird.position() + ", on the ground: " + bird.onGround() + ")");
+                }
+                LeafWalker.fixClock(clockOn(Season.WINTER, 3));
+                check(walk(level, leaves) == leaves.size(), "in winter the walker makes all " + leaves.size() + " leaves bare");
+                check(leaves.stream().allMatch(spot -> level.getBlockState(spot).getBlock() instanceof BareLeavesBlock), "they are bare blocks now");
+            } catch (RuntimeException | Error failed) {
+                tidyUp.run();
+                throw failed;
+            }
+            helper.runAfterDelay(60, () -> {
+                try {
+                    // Every bird is looked at before the test fails, so that the
+                    // log names all that stood on bare blocks.
+                    List<String> wrong = new ArrayList<>();
+                    for (int i = 0; i < birds.size(); i++) {
+                        Entity bird = birds.get(i);
+                        BlockPos middle = middles.get(i);
+                        if (standsOn(bird, middle) || bird.getY() >= middle.getY()) {
+                            // Kept short: the game writes the failure into a book, whose pages hold 1024 characters.
+                            wrong.add(name(bird) + " has not fallen through (" + String.format(Locale.ROOT, "%.2f", bird.getY() - middle.getY())
+                                    + " above the bare blocks, on the ground: " + bird.onGround() + ")");
+                        }
+                        // Asked directly, for a bird of the same kind just above a bare block.
+                        Entity above = bird.getType().create(level);
+                        check(above != null, "another " + name(bird) + " can be made");
+                        above.moveTo(middle.getX() + 0.5, middle.getY() + 1.0, middle.getZ() + 0.5, 0.0F, 0.0F);
+                        VoxelShape shape = bareState.getCollisionShape(level, middle, CollisionContext.of(above));
+                        if (!shape.isEmpty()) {
+                            wrong.add(name(bird) + " finds a floor " + shape.max(Direction.Axis.Y) + " high in a bare block");
+                        }
+                    }
+                    check(wrong.isEmpty(), "birds fall through bare blocks: " + String.join("; ", wrong));
+                } finally {
+                    tidyUp.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * Keeps a bird of the test where it was put, so that only the blocks
+     * under it decide where it ends up: it can neither take off nor walk
+     * off its platform, but it still falls. Fowl Play's birds take off only
+     * with at least 1.5 health ({@code FlyingBirdEntity.canStartFlying}), and
+     * a bird in the air stands on nothing, so each gets 1; a fall of three
+     * blocks does not hurt it. With no speed of its own it cannot walk.
+     *
+     * @param bird a bird just made, not yet in the world
+     */
+    private static void keepInPlace(Mob bird) {
+        bird.setHealth(1.0F);
+        for (Holder<Attribute> speed : List.of(Attributes.MOVEMENT_SPEED, Attributes.FLYING_SPEED)) {
+            AttributeInstance value = bird.getAttribute(speed);
+            if (value != null) {
+                value.setBaseValue(0.0);
+            }
+        }
+    }
+
+    /** Whether a bird stands on the platform of leaves (or bare blocks) around a middle spot. */
+    private static boolean standsOn(Entity bird, BlockPos middle) {
+        double above = bird.getY() - middle.getY();
+        return bird.onGround() && above >= 0.4 && above <= 1.01
+                && Math.abs(bird.getX() - (middle.getX() + 0.5)) < 1.5 && Math.abs(bird.getZ() - (middle.getZ() + 0.5)) < 1.5;
+    }
+
+    /** The name of an entity's kind, for the log. */
+    private static String name(Entity entity) {
+        return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
     }
 
     // ------------------------------------------------------------------

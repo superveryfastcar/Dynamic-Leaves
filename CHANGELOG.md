@@ -3,6 +3,34 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.8.4
+
+Fixes from the 0.7.1 playtest (2026-12-02).
+
+- **Birds no longer stand in the air where a crown went bare.** Fowl
+  Play lets its birds, and the game's chickens and parrots, stand on top
+  of every block that is a leaf block to the game, and a bare block is
+  one, for Dynamic Trees' sake. So a sparrow perched on a crown when its
+  leaves fell kept standing on nothing that can be seen, until something
+  made it fly (bug FP-2 of the playtest: "Sparrow is floating mid air").
+  Bare blocks now hold nobody up, whatever another mod says about
+  leaves: a bird perched where the leaves go bare falls, and Fowl Play's
+  birds take off once they have fallen more than a block. Leafy crowns
+  are not changed, so birds still perch on them. This is the mod's first
+  patch into the game itself (`BlockStateBaseMixin`): for a bare block
+  the game's collision shape is the bare block's own (none), answered
+  before Fowl Play's patch is asked.
+- 1 new game test (91 in all): a chicken, and with Fowl Play loaded a
+  sparrow, a pigeon and a duck, stand on a platform of oak leaves in
+  summer; winter comes, the walker makes the leaves bare, and every bird
+  falls through. Before the fix, with Fowl Play 1.2.4, all four stayed
+  standing: 0.75 blocks above the bare blocks, the duck a full block.
+  The game tests now run with Fowl Play too:
+  `./gradlew runGameTestServer -Pdynamicleaves.withFowlPlay=true`, also
+  in the GitHub checks. Fowl Play and the two mods it needs
+  (SmartBrainLib, YACL) are downloaded from Modrinth for that run only
+  and never go into the jar.
+
 ## 0.8.3
 
 Fixes from a second review of 0.8.0 (2026-11-30). Nothing changes in how
