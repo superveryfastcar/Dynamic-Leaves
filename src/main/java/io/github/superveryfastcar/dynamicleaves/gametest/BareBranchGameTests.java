@@ -10,8 +10,10 @@ import com.dtteam.dynamictrees.block.leaves.LeavesProperties;
 import com.dtteam.dynamictrees.block.leaves.ScruffyLeavesProperties;
 import com.dtteam.dynamictrees.tree.TreeHelper;
 import com.dtteam.dynamictrees.tree.species.Species;
+import io.github.superveryfastcar.calendar.api.Calendar;
 import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.calendar.api.Season;
+import io.github.superveryfastcar.calendar.api.ServerCalendar;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeavesConfig;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
@@ -30,6 +32,7 @@ import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.world.LeafDistanceSync;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.SpotRule;
+import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
@@ -94,7 +97,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * <ol>
  *   <li><b>The blocks</b>: every plain kind of leaves has a bare block,
  *       the two know each other, and a bare block is next to nothing for
- *       the game: no collision, no shade, no drops.</li>
+ *       the game: no collision, no shade, no drops. Birds fall through
+ *       it, also those of Fowl Play when it is loaded (since 0.8.4).</li>
  *   <li><b>The rule</b> for one spot, as arithmetic; the leaf model's
  *       memories, which must always give what is worked out afresh; its
  *       quiet sections, which must give what is worked out block by block
@@ -103,8 +107,10 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *   <li><b>Real trees</b>: an oak goes bare and gets its leaves back with
  *       nothing lost, Dynamic Trees holds a bare crown exactly as it holds
  *       a crown in leaf, the ground under it is as bright as open land, a
- *       tree grows bare in winter, a bare tree that is cut down drops no
- *       leaves, and the walker that swaps the blocks keeps to its limits,
+ *       tree grows while its crown is bare, a sapling that sprouts where
+ *       the leaves are bare is bare at once (since 0.8.4), a bare tree that
+ *       is cut down drops no leaves, and the walker that swaps the blocks
+ *       keeps to its limits,
  *       also for leaf blocks it was told about. Parts of an oak in other
  *       places: where there is no winter its leaves stay, where it is
  *       winter all year they stay off, and in a taiga they fall days
@@ -115,9 +121,13 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * </ol>
  *
  * <h2>How the season is set</h2>
- * The date of the test world is never touched. The walker is handed a
- * leaf calendar made by hand ({@link LeafWalker#fixClock}), and every
- * test hands the date back when it ends, also when it fails.
+ * The walker is handed a leaf calendar made by hand
+ * ({@link LeafWalker#fixClock}). The date of the test world is touched
+ * only where Dynamic Trees needs it, because it grows trees and sprouts
+ * saplings by the calendar ({@link #aTreeGrowsBareInWinter},
+ * {@link #aSproutingTreeIsBareWhereTheCalendarSaysSo}), each in a batch of
+ * its own. Every test hands the leaf calendar and the date back when it
+ * ends, also when it fails.
  *
  * <h2>Why some tests take several ticks</h2>
  * The game works out light on a thread of its own, and the walker mends a
@@ -520,7 +530,8 @@ public final class BareBranchGameTests {
      * bird above it either. The birds can neither fly nor walk during the
      * test ({@link #keepInPlace}), so only the blocks under them decide
      * where they end up. Before the fix, with Fowl Play 1.2.4, all four
-     * stayed standing.</p>
+     * stayed standing. A run that asked for Fowl Play fails here if Fowl
+     * Play did not load.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_bare_birds", skyAccess = true, timeoutTicks = 400)
     public static void birdsFallThroughBareBlocks(GameTestHelper helper) {
@@ -531,6 +542,10 @@ public final class BareBranchGameTests {
         BlockState leafState = leaf.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3);
         BlockState bareState = Twins.swap(leafState, bare);
         List<EntityType<?>> kinds = new ArrayList<>(List.of(EntityType.CHICKEN));
+        // A run that asked for Fowl Play (-Pdynamicleaves.withFowlPlay=true, which sets this property) must have it,
+        // or the test would pass with the chicken alone.
+        check(ModList.get().isLoaded("fowlplay") || !Boolean.getBoolean("dynamicleaves.dev.withFowlPlay"),
+                "the run asked for Fowl Play, so Fowl Play is loaded");
         if (ModList.get().isLoaded("fowlplay")) {
             for (String name : List.of("fowlplay:sparrow", "fowlplay:pigeon", "fowlplay:duck")) {
                 EntityType<?> kind = BuiltInRegistries.ENTITY_TYPE.getOptional(ResourceLocation.parse(name)).orElse(null);
@@ -657,6 +672,111 @@ public final class BareBranchGameTests {
     /** The name of an entity's kind, for the log. */
     private static String name(Entity entity) {
         return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+    }
+
+    /**
+     * A tree that sprouts where the leaf calendar wants bare blocks is bare
+     * at once (bug DL-7 of the 0.7.1 playtest: "a bonemealed acorn (dynamic
+     * trees) has invisible leaves in winter. shouldnt have leaves at
+     * all!"). When a sapling sprouts, Dynamic Trees puts the young tree's
+     * first leaf block straight into the world, and with no bare block
+     * beside it nothing told the walker: the leaf block stood until the
+     * next step of the leaf calendar, drawn as bare twigs but with the
+     * outline of a whole leaf block.
+     *
+     * <p>Here a sapling sprouts on the first day of spring, when every spot
+     * in plains is still bare or in bud and saplings may sprout. The leaf
+     * calendar is held there ({@link LeafWalker#fixClock}), and the walker
+     * has finished its round before the sapling sprouts, so only the new
+     * leaf block itself can bring the walker. Two ticks later the young
+     * tree's leaf block must be its bare block.</p>
+     *
+     * <p>The test changes the date of the test world, so it has a batch of
+     * its own; the date, the clock and the blocks are put back when it
+     * ends, also when it fails.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_sprouting", timeoutTicks = 400)
+    public static void aSproutingTreeIsBareWhereTheCalendarSaysSo(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        long today = calendar.date().epochDay();
+        Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
+        check(oak != null && oak.isValid() && oak.getSapling().isPresent(), "Dynamic Trees has the oak and its sapling");
+        BlockPos soil = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos sapling = soil.above();
+        BlockPos leaf = sapling.above();
+        String box = (soil.getX() - 2) + " " + soil.getY() + " " + (soil.getZ() - 2) + " " + (soil.getX() + 2) + " " + (soil.getY() + 4)
+                + " " + (soil.getZ() + 2);
+        Runnable tidyUp = () -> {
+            LeafWalker.fixClock(null);
+            calendar.setEpochDay(today);
+            for (BlockPos spot : List.of(leaf, sapling, soil)) {
+                level.setBlock(spot, Blocks.AIR.defaultBlockState(), 2 | 16);
+            }
+        };
+        long rounds = LeafWalker.of(level).counters()[LeafWalker.ROUNDS];
+        try {
+            calendar.setDate(calendar.date().year(), Season.SPRING, 1);
+            fillBiome(level, box, "minecraft:plains");
+            LeafWalker.fixClock(clockOn(Season.SPRING, 0));
+            level.setBlock(soil, Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        } catch (RuntimeException | Error failed) {
+            tidyUp.run();
+            throw failed;
+        }
+        // The new clock starts a round of the walker in its next tick: the sapling sprouts once that round is over.
+        whenWalkerIdle(helper, level, rounds, 100, tidyUp, () -> {
+            try {
+                BlockState leafState = oak.getLeavesProperties().getDynamicLeavesState();
+                check(Twins.bareOf(leafState.getBlock()) != null, "oak leaves have a bare block");
+                check(LeafWalker.fit(level, leaf, leafState) != leafState,
+                        "on the first day of spring the leaf calendar wants a bare block where the young tree's leaf will be");
+                level.setBlock(sapling, oak.getSapling().get().defaultBlockState(), 3);
+                check(!TreeSeasons.saplingsRest(level, sapling), "on the first day of spring a sapling in plains may sprout");
+                check(oak.transitionToTree(level, sapling), "the sapling sprouts");
+                BlockState placed = level.getBlockState(leaf);
+                check(placed.getBlock() instanceof DynamicLeavesBlock, "Dynamic Trees puts a leaf block on the young tree, found " + placed);
+                check(LeafWalker.of(level).urgentFrom(new ChunkPos(leaf)) >= 0, "the walker has heard of the new leaf block");
+            } catch (RuntimeException | Error failed) {
+                tidyUp.run();
+                throw failed;
+            }
+            helper.runAfterDelay(2, () -> {
+                try {
+                    BlockState now = level.getBlockState(leaf);
+                    check(now.getBlock() instanceof BareLeavesBlock, "two ticks later the young tree's leaf block is its bare block, found " + now);
+                    check(TreeHelper.isBranch(level.getBlockState(sapling)) && TreeHelper.isRooty(level.getBlockState(soil)),
+                            "and the young tree still stands");
+                } finally {
+                    tidyUp.run();
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    /**
+     * Runs something once the walker has started a new round and has no
+     * chunk left to look at in it, looking once a tick. If that has not
+     * happened after so many ticks, the test fails (after tidying up).
+     *
+     * @param rounds how many rounds the walker had started before
+     * @param ticks  how many ticks to wait at most
+     * @param tidyUp what puts the test's changes back, run before it fails
+     * @param then   what to run once the walker is idle
+     */
+    private static void whenWalkerIdle(GameTestHelper helper, ServerLevel level, long rounds, int ticks, Runnable tidyUp,
+                                       Runnable then) {
+        LeafWalker walker = LeafWalker.of(level);
+        if (walker.counters()[LeafWalker.ROUNDS] > rounds && walker.pending() == 0) {
+            then.run();
+            return;
+        }
+        if (ticks <= 0) {
+            tidyUp.run();
+            throw failure("the walker did not finish a new round: " + walker.pending() + " chunks still to look at");
+        }
+        helper.runAfterDelay(1, () -> whenWalkerIdle(helper, level, rounds, ticks - 1, tidyUp, then));
     }
 
     // ------------------------------------------------------------------
@@ -1129,14 +1249,25 @@ public final class BareBranchGameTests {
     }
 
     /**
-     * A young oak on good soil grows through the winter. What Dynamic
-     * Trees puts into the bare crown while it grows is bare a tick later,
-     * without anybody looking at the chunk; so is a leaf block that
-     * something else puts into the crown. No twig is lost.
+     * A young oak on good soil grows while the leaf calendar has its crown
+     * bare (as at the start of spring, or in winter with the setting
+     * {@code growthInWinter} on). What Dynamic Trees puts into the bare
+     * crown while it grows is bare a tick later, without anybody looking at
+     * the chunk; so is a leaf block that something else puts into the
+     * crown. No twig is lost.
+     *
+     * <p>The walker goes by a winter's leaf calendar made by hand. Dynamic
+     * Trees grows the oak by the calendar's date, which Dynamic Leaves
+     * tells it as the season, so the date is midsummer while the oak grows
+     * (in a batch of its own) and is put back right after. Before 0.8.4 the
+     * test took the test world's own date, and failed whenever that was in
+     * winter, when trees rest.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_bare_growth", skyAccess = true, timeoutTicks = 200)
     public static void aTreeGrowsBareInWinter(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        long today = calendar.date().epochDay();
         LeafWalker walker = LeafWalker.of(level);
         LeafWalker.fixClock(clockOn(Season.SUMMER, 3));
         Tree tree = Tree.plant(helper, "dynamictrees:oak", Tree.storedCode("dynamictrees:oak", 1000), 15);
@@ -1150,15 +1281,20 @@ public final class BareBranchGameTests {
             check(walk(level, young.keySet()) == young.size(), "the young oak goes bare");
             counted[0] = walker.counters();
             int grownAsLeaf = 0;
-            for (int pulse = 0; pulse < 120; pulse++) {
-                TreeHelper.growPulse(level, tree.root);
+            calendar.setDate(calendar.date().year(), Season.SUMMER, 7);
+            try {
+                for (int pulse = 0; pulse < 120; pulse++) {
+                    TreeHelper.growPulse(level, tree.root);
+                }
+            } finally {
+                calendar.setEpochDay(today);
             }
             Map<BlockPos, BlockState> grown = crown(tree);
             grownAsLeaf = grown.size() - bareCount(grown.values());
             int wood = support(tree).size();
-            check(wood > woodBefore[0], "the oak grew in winter: " + woodBefore[0] + " pieces of wood before, " + wood + " after");
+            check(wood > woodBefore[0], "the oak grew with a bare crown: " + woodBefore[0] + " pieces of wood before, " + wood + " after");
             check(grown.size() > young.size(), "and its crown with it: " + young.size() + " spots before, " + grown.size() + " after");
-            DynamicLeaves.LOGGER.info("Dynamic Leaves test: a young oak grew from {} to {} pieces of wood and from {} to {} crown spots in winter; {} spots were put down as leaf blocks",
+            DynamicLeaves.LOGGER.info("Dynamic Leaves test: a young oak grew from {} to {} pieces of wood and from {} to {} crown spots with a bare crown; {} spots were put down as leaf blocks",
                     woodBefore[0], wood, young.size(), grown.size(), grownAsLeaf);
         } catch (RuntimeException | Error failed) {
             tidy(tree);

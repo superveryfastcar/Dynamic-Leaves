@@ -70,13 +70,16 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  *       every chunk in reach, the ones nearest to the players first, and
  *       whenever the leaf years change (new rules, or new years of the
  *       places from Seasons). While a place is in full leaf or bare the
- *       rule does not change there from step to step, but Dynamic Trees
- *       may have put leaf blocks into a bare crown (a sapling that became
- *       a tree), and those are found then.</li>
+ *       rule does not change there from step to step, but a leaf block
+ *       the two ways below miss would be found then.</li>
  *   <li><b>When a chunk comes into reach</b>: one that was just made, or
  *       that nobody had been near for a while.</li>
  *   <li><b>In the tick after a bare block noticed a wrong leaf block next
  *       to it</b> ({@link #noticed}): a twig that grew in winter.</li>
+ *   <li><b>In the tick after a wrong leaf block of Dynamic Trees was put
+ *       into the world</b> by any means ({@link #leafPlaced}, since 0.8.4,
+ *       told by the game's own block placing): the first leaf of a sapling
+ *       that sprouts, which has no bare block beside it.</li>
  * </ul>
  *
  * <h2>Which chunks are in reach</h2>
@@ -432,6 +435,28 @@ public final class LeafWalker {
     public static void noticed(ServerLevel level, BlockPos pos, BlockState state) {
         if (level.getServer().isSameThread() && fit(level, pos, state) != state) {
             of(level).markUrgent(ChunkPos.asLong(pos), Math.max(0, level.getSectionIndex(pos.getY())));
+        }
+    }
+
+    /**
+     * Told that a leaf block of Dynamic Trees has just been put into the
+     * world, by any means: a sapling that sprouts, a command, a tree shape
+     * placed whole. If it is wrong by the leaf calendar, its chunk is looked
+     * at first thing in the next tick ({@link #noticed}). A swap within a
+     * pair (the walker's own, the restore sweep's) and a new supply number of
+     * a block that stays are left out: those are known already, and the
+     * walker would only work them out a second time.
+     *
+     * @param level  the world
+     * @param pos    the spot
+     * @param state  the block now there
+     * @param before what stood there before
+     */
+    public static void leafPlaced(ServerLevel level, BlockPos pos, BlockState state, BlockState before) {
+        Block block = state.getBlock();
+        Block old = before.getBlock();
+        if (old != block && old != Twins.twinOf(block)) {
+            noticed(level, pos, state);
         }
     }
 

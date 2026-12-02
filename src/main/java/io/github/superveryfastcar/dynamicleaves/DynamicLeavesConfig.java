@@ -188,7 +188,7 @@ public final class DynamicLeavesConfig {
                 .gameRestart()
                 .define("seasonSource", true);
         GROWTH_IN_WINTER = b.comment("true: trees grow, drop seeds and bear fruit in winter as in the rest of the year.",
-                                     "false: in its place's winter a tree rests: nothing grows, no seed falls from a crown by itself, and fruit that still hangs withers.",
+                                     "false: in its place's winter a tree rests: nothing grows, saplings do not sprout (bone meal does nothing on them), no seed falls from a crown by itself, and fruit that still hangs withers.",
                                      "Only where there is a winter. Where it is winter all year, trees rest outside the calendar's summer.",
                                      "Needs \"Seasons for Dynamic Trees\" to be on (seasonSource = true).")
                 .define("growthInWinter", false);

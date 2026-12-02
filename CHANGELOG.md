@@ -18,18 +18,58 @@ Fixes from the 0.7.1 playtest (2026-12-02).
   birds take off once they have fallen more than a block. Leafy crowns
   are not changed, so birds still perch on them. This is the mod's first
   patch into the game itself (`BlockStateBaseMixin`): for a bare block
-  the game's collision shape is the bare block's own (none), answered
-  before Fowl Play's patch is asked.
-- 1 new game test (91 in all): a chicken, and with Fowl Play loaded a
-  sparrow, a pigeon and a duck, stand on a platform of oak leaves in
-  summer; winter comes, the walker makes the leaves bare, and every bird
-  falls through. Before the fix, with Fowl Play 1.2.4, all four stayed
-  standing: 0.75 blocks above the bare blocks, the duck a full block.
-  The game tests now run with Fowl Play too:
+  the game's collision shape is the bare block's own (none). The patch
+  wraps the whole method, so its answer comes before Fowl Play's patch
+  and any other mod's, whatever their priority, and a Fowl Play update
+  cannot bring the bug back that way.
+- **A sapling that sprouts where the leaves are bare is bare at once.**
+  When a sapling of Dynamic Trees sprouts, Dynamic Trees puts the young
+  tree's first leaf block straight into the world, and nothing swapped it
+  for its bare block until the next step of the leaf calendar: drawn as
+  bare twigs but with the outline of a whole leaf block (bug DL-7: "a
+  bonemealed acorn has invisible leaves in winter"). The walker now
+  hears of every leaf block of Dynamic Trees put into the world (a second
+  patch in `BlockStateBaseMixin`) and puts a wrong one right in the next
+  tick; that also covers Dynamic Trees' commands and tree shapes.
+- **Saplings rest in winter** (coolcritter22's answer on DL-7: "No, trees
+  rest in winter"). While a sapling's place is in its winter, bone meal
+  does nothing on it: none is used up, and the player reads "Saplings
+  rest in winter" above the hotbar. A dispenser's bone meal does nothing
+  either. Nor does the sapling sprout by itself: a sapling of Dynamic
+  Trees used to turn into a young tree about a minute after it was
+  planted, in any season, so without this a sapling bone meal could not
+  move would have sprouted a minute later anyway. In spring both work
+  again. Where it is winter all year, saplings wait for the calendar's
+  summer, as the trees do; where there is no winter (deserts, jungles)
+  nothing changes. With `growthInWinter` on, saplings grow in winter too.
+- The world settings file (`config/dynamicleaves-common.toml`) is
+  rewritten once when the game starts, because the description of
+  `growthInWinter` now names the saplings (the log says "Correcting"). The
+  values in it stay as they are, and NeoForge keeps a copy of the old
+  file.
+- 3 new game tests (93 in all):
+  - A chicken, and with Fowl Play loaded a sparrow, a pigeon and a duck,
+    stand on a platform of oak leaves in summer; winter comes, the walker
+    makes the leaves bare, and every bird falls through. Before the fix,
+    with Fowl Play 1.2.4, all four stayed standing: 0.75 blocks above the
+    bare blocks, the duck a full block.
+  - A sapling sprouts on a day when the leaf calendar wants a bare block
+    where its leaf goes: two ticks later the leaf is the bare block.
+    Before the fix it was still the leaf block.
+  - An oak sapling in winter in plains takes no bone meal (none used up,
+    the hint heard once, a dispenser's bone meal kept) and does not sprout
+    at its random ticks; with `growthInWinter` on, in a desert, and in
+    spring it sprouts. Without the new rest it sprouted at once.
+- The game tests now run with Fowl Play too:
   `./gradlew runGameTestServer -Pdynamicleaves.withFowlPlay=true`, also
   in the GitHub checks. Fowl Play and the two mods it needs
   (SmartBrainLib, YACL) are downloaded from Modrinth for that run only
-  and never go into the jar.
+  and never go into the jar. A run that asks for Fowl Play fails if Fowl
+  Play did not load, instead of passing without its birds.
+- The game test of a tree growing while its crown is bare
+  (`aTreeGrowsBareInWinter`) no longer takes the test world's own date:
+  Dynamic Trees grows trees by the calendar, so it failed whenever that
+  date was in winter. It sets midsummer while the oak grows.
 
 ## 0.8.3
 

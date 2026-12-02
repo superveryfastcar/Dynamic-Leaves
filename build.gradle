@@ -133,6 +133,11 @@ neoForge {
             type = "gameTestServer"
             gameDirectory = project.file('run/gametest')
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            // Tells the tests that Fowl Play was asked for, so that a run
+            // where it failed to load fails instead of passing without it.
+            if (project.findProperty('dynamicleaves.withFowlPlay') == 'true') {
+                systemProperty 'dynamicleaves.dev.withFowlPlay', 'true'
+            }
         }
 
         configureEach {
