@@ -1551,8 +1551,17 @@ public final class TreeYearGameTests {
      * test. A test that fails on the way puts the file back all the same
      * ({@link SettingsScreenCheck#restoreAfterTest}), but nothing waits
      * for the watcher then.</p>
+     *
+     * <p>The time limit is far above what the test needs, as for the
+     * sweep's other tests: the game test server ticks as fast as it can,
+     * several thousand times a second while the test waits, and each wait
+     * here gives the game {@link #PATIENCE} of real time, so that a wait
+     * that gives up does so before the limit, with its own message. With a
+     * limit of 20,000 ticks the test once ran out of ticks on GitHub (0.8.4)
+     * about three seconds after it started, while it still waited for the
+     * file watcher.</p>
      */
-    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 20000)
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 400_000)
     public static void theRestoreCommandRunsAndStops(GameTestHelper helper) {
         check(!Restore.isRunning(), "no restore is running to begin with");
         ServerLevel level = helper.getLevel();

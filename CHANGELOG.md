@@ -101,6 +101,12 @@ Fixes from the 0.7.1 playtest (2026-12-02).
   mod's logger, and every test that ran after the one using it wrote
   nothing to the log, not even why a check did not hold. It now takes
   them away when it closes.
+- The game test of `/dynamicleaves restore` and its stop
+  (`theRestoreCommandRunsAndStops`) failed once on GitHub: it ran out of
+  ticks (20,000, about three seconds on a test server, which does not wait
+  between ticks) while it still waited for NeoForge's file watcher. Its
+  limit is now far above its waits in real time, as for the sweep's other
+  tests.
 
 ## 0.8.3
 
