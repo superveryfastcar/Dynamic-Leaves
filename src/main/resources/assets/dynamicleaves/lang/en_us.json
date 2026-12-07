@@ -62,5 +62,6 @@
   "dynamicleaves.configuration.trees": "Trees through the year",
   "dynamicleaves.configuration.seasonSource": "Seasons for Dynamic Trees",
   "dynamicleaves.configuration.growthInWinter": "Trees grow in winter too",
-  "block.dynamicleaves.bare_leaves": "Bare Twigs"
+  "block.dynamicleaves.bare_leaves": "Bare Twigs",
+  "dynamicleaves.sapling.rests": "Saplings rest in winter"
 }

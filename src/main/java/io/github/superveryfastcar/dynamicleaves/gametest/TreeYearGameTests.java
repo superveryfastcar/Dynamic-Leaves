@@ -8,7 +8,12 @@ import com.dtteam.dynamictrees.api.season.SeasonManager;
 import com.dtteam.dynamictrees.block.fruit.Fruit;
 import com.dtteam.dynamictrees.block.fruit.FruitBlock;
 import com.dtteam.dynamictrees.block.leaves.DynamicLeavesBlock;
+import com.dtteam.dynamictrees.config.DTConfigs;
+import com.dtteam.dynamictrees.event.handler.OptionalHandlers;
 import com.dtteam.dynamictrees.systems.season.SeasonCompatibilityHandler;
+import com.dtteam.dynamictrees.tree.TreeHelper;
+import com.dtteam.dynamictrees.tree.species.Species;
+import com.mojang.authlib.GameProfile;
 import io.github.superveryfastcar.calendar.api.Calendar;
 import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.calendar.api.Season;
@@ -23,6 +28,7 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.Restore;
+import io.github.superveryfastcar.dynamicleaves.world.RestingSaplings;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons.Factor;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
@@ -44,6 +50,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
@@ -67,6 +74,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
@@ -76,12 +84,17 @@ import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BoneMealItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.SaplingBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -110,7 +123,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       that the setting lets them grow, and that places without a
  *       winter have no seasons at all. Then the live one: the manager
  *       Dynamic Trees asks is Dynamic Leaves', and its answers for the test
- *       world's date and place are the ones the arithmetic gives.</li>
+ *       world's date and place are the ones the arithmetic gives. Saplings
+ *       rest in winter too: bone meal does nothing on them, and they do not
+ *       sprout by themselves (since 0.8.4), also the game's own saplings
+ *       that Dynamic Trees turns into its trees, which stay where they
+ *       are.</li>
  *   <li><b>Fruit</b>: fruit under a leaf that goes bare drops off, and
  *       fruit that appears under a block that is already bare is taken
  *       away in the next tick, quietly.</li>
@@ -136,9 +153,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *       that mod is not installed.</li>
  * </ol>
  *
- * <p>The date of the test world is touched by one test only,
- * {@link #treesRestByTheirPlacesOwnYear}, in a batch of its own, and put
- * back when it ends; everywhere else the walker is handed a leaf calendar
+ * <p>The date of the test world is touched by three tests only,
+ * {@link #treesRestByTheirPlacesOwnYear}, {@link #saplingsRestInWinter}
+ * and {@link #gameSaplingsRestToo},
+ * each in a batch of its own, and put back when they end; everywhere else
+ * the walker is handed a leaf calendar
  * made by hand, as in {@link BareBranchGameTests}. These classes are left
  * out of the released jar (see {@code build.gradle}).</p>
  */
@@ -562,9 +581,10 @@ public final class TreeYearGameTests {
      * and not at all in its spring. Each biome is laid over the spot by
      * the game's own command.
      *
-     * <p>This is the one test that changes the date of the test world,
-     * in a batch of its own; the date and the biome are put back when it
-     * ends, also when it fails.</p>
+     * <p>It changes the date of the test world (as only the two sapling
+     * tests do besides), in a batch of its own;
+     * the date and the biome are put back when it ends, also when it
+     * fails.</p>
      */
     @GameTest(template = "empty", batch = "dynamicleaves_tree_year_dates")
     public static void treesRestByTheirPlacesOwnYear(GameTestHelper helper) {
@@ -631,6 +651,234 @@ public final class TreeYearGameTests {
         }
         check(calendar.date().epochDay() == today, "the date is put back");
         helper.succeed();
+    }
+
+    /**
+     * Saplings rest in their place's winter, as the trees do (since 0.8.4;
+     * coolcritter22, 2026-12-02, on bug DL-7 of the 0.7.1 playtest: "No,
+     * trees rest in winter"). On a day of winter in plains an oak sapling
+     * takes no bone meal: none is used up, the player who tried reads the
+     * hint once, and a dispenser's bone meal does nothing either. Nor does
+     * the sapling sprout by itself at its random ticks, or when Dynamic
+     * Trees is asked straight away. With the setting {@code growthInWinter}
+     * on, with Dynamic Trees' own seasonal growth off (then its trees grow
+     * all winter), in a desert (no winter) on the same day, and in plains
+     * in spring, bone meal makes it sprout, and one is used up.
+     *
+     * <p>It changes the date of the test world, in a batch of its own; the
+     * date, the biome, the settings and the blocks are put back when it
+     * ends, also when it fails.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_saplings")
+    public static void saplingsRestInWinter(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        check(SeasonCompatibilityHandler.getSeasonManager() instanceof TreeSeasons, "Dynamic Trees' season source is Dynamic Leaves'");
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        long today = calendar.date().epochDay();
+        int year = calendar.date().year();
+        Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
+        check(oak != null && oak.isValid() && oak.getSapling().isPresent(), "Dynamic Trees has the oak and its sapling");
+        BlockState sapling = oak.getSapling().get().defaultBlockState();
+        BlockPos soil = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos spot = soil.above();
+        String box = (soil.getX() - 2) + " " + soil.getY() + " " + (soil.getZ() - 2) + " " + (soil.getX() + 2) + " " + (soil.getY() + 4)
+                + " " + (soil.getZ() + 2);
+        boolean growthBefore = DynamicLeavesConfig.GROWTH_IN_WINTER.get();
+        boolean seasonalBefore = DTConfigs.COMMON.enableSeasonalGrowth.get();
+        List<String> heard = new ArrayList<>();
+        Player gardener = gardener(level, spot, heard);
+        try {
+            DynamicLeavesConfig.GROWTH_IN_WINTER.set(false);
+            calendar.setDate(year, Season.WINTER, 7);
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            check(TreeSeasons.placeAt(level, soil).resting(), "on " + calendar.date() + " plains rest: " + TreeSeasons.placeAt(level, soil));
+            plant(level, soil, spot, sapling);
+            check(TreeSeasons.saplingsRest(level, spot), "so a sapling there rests");
+
+            ItemStack boneMeal = new ItemStack(Items.BONE_MEAL, 5);
+            check(!BoneMealItem.applyBonemeal(boneMeal, level, spot, gardener), "bone meal does nothing on it");
+            check(boneMeal.getCount() == 5, "none is used up: " + boneMeal.getCount() + " of 5 left");
+            check(heard.equals(List.of("above the hotbar: " + RestingSaplings.HINT)), "the player reads the hint once, above the hotbar: " + heard);
+            check(!BoneMealItem.applyBonemeal(boneMeal, level, spot, null) && boneMeal.getCount() == 5,
+                    "a dispenser's bone meal does nothing either, and none is used up: " + boneMeal.getCount() + " of 5 left");
+            for (int tick = 0; tick < 3; tick++) {
+                level.getBlockState(spot).randomTick(level, spot, level.getRandom());
+            }
+            check(level.getBlockState(spot) == sapling, "it does not sprout by itself at its random ticks, found " + level.getBlockState(spot));
+            check(!oak.transitionToTree(level, spot) && level.getBlockState(spot) == sapling,
+                    "nor when Dynamic Trees is asked straight away, found " + level.getBlockState(spot));
+            check(heard.size() == 1, "only a player who tried bone meal hears the hint: " + heard);
+
+            DynamicLeavesConfig.GROWTH_IN_WINTER.set(true);
+            check(!TreeSeasons.saplingsRest(level, spot), "with growthInWinter on it does not rest");
+            sprouts(level, soil, spot, sapling, gardener, "with growthInWinter on, bone meal makes it sprout in winter");
+            DynamicLeavesConfig.GROWTH_IN_WINTER.set(false);
+
+            // Dynamic Trees' own switch for seasonal growth (enableSeasonalGrowthFactor): off, its trees grow all winter.
+            DTConfigs.COMMON.enableSeasonalGrowth.set(false);
+            check(!TreeSeasons.saplingsRest(level, spot), "with Dynamic Trees' seasonal growth off it does not rest");
+            sprouts(level, soil, spot, sapling, gardener, "with Dynamic Trees' seasonal growth off, bone meal makes it sprout in winter");
+            DTConfigs.COMMON.enableSeasonalGrowth.set(true);
+
+            BareBranchGameTests.fillBiome(level, box, "minecraft:desert");
+            check(!TreeSeasons.placeAt(level, soil).hasSeasons(), "a desert has no winter");
+            sprouts(level, soil, spot, sapling, gardener, "in a desert bone meal makes it sprout on the same day");
+
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            calendar.setDate(year, Season.SPRING, 7);
+            check(!TreeSeasons.placeAt(level, soil).resting(), "on " + calendar.date() + " plains no longer rest: " + TreeSeasons.placeAt(level, soil));
+            sprouts(level, soil, spot, sapling, gardener, "in spring bone meal makes it sprout again");
+            check(heard.size() == 1, "nobody hears the hint where bone meal works: " + heard);
+        } finally {
+            DynamicLeavesConfig.GROWTH_IN_WINTER.set(growthBefore);
+            DTConfigs.COMMON.enableSeasonalGrowth.set(seasonalBefore);
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            calendar.setEpochDay(today);
+            clearSapling(level, soil, spot);
+        }
+        check(calendar.date().epochDay() == today, "the date is put back");
+        helper.succeed();
+    }
+
+    /**
+     * A game sapling that Dynamic Trees turns into its tree when it grows
+     * rests in winter too, and stays where it is (found in the second review
+     * of 0.8.4). With Dynamic Trees' setting {@code replaceVanillaSaplings}
+     * on, as the pack has it, the game's own oak sapling becomes a young tree
+     * of Dynamic Trees when it grows. Dynamic Trees does that by taking the
+     * sapling away first and then planting its tree, which the resting rule
+     * refused in winter, so the sapling was simply gone.
+     *
+     * <p>On a day of winter in plains such a sapling takes no bone meal (none
+     * is used up, and the player who tried reads the hint once), and when
+     * the game grows it by itself (its two steps, as a random tick does) it
+     * stays a sapling, and nothing drops. In spring the same growing turns
+     * it into a young tree of Dynamic Trees.</p>
+     *
+     * <p>It changes the date of the test world, in a batch of its own; the
+     * date, the biome, the settings (with Dynamic Trees' listener) and the
+     * blocks are put back when it ends, also when it fails.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_game_saplings")
+    public static void gameSaplingsRestToo(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        check(SeasonCompatibilityHandler.getSeasonManager() instanceof TreeSeasons, "Dynamic Trees' season source is Dynamic Leaves'");
+        ServerCalendar calendar = Calendar.of(level.getServer());
+        long today = calendar.date().epochDay();
+        int year = calendar.date().year();
+        BlockState sapling = Blocks.OAK_SAPLING.defaultBlockState();
+        SaplingBlock grower = (SaplingBlock) Blocks.OAK_SAPLING;
+        BlockPos soil = helper.absolutePos(new BlockPos(2, 1, 2));
+        BlockPos spot = soil.above();
+        String box = (soil.getX() - 2) + " " + soil.getY() + " " + (soil.getZ() - 2) + " " + (soil.getX() + 2) + " " + (soil.getY() + 4)
+                + " " + (soil.getZ() + 2);
+        AABB around = new AABB(spot).inflate(3.0);
+        boolean growthBefore = DynamicLeavesConfig.GROWTH_IN_WINTER.get();
+        boolean replaceBefore = DTConfigs.COMMON.replaceVanillaSaplings.get();
+        List<String> heard = new ArrayList<>();
+        Player gardener = gardener(level, spot, heard);
+        try {
+            DynamicLeavesConfig.GROWTH_IN_WINTER.set(false);
+            // As when a game starts with the setting on: Dynamic Trees listens for growing game saplings.
+            DTConfigs.COMMON.replaceVanillaSaplings.set(true);
+            OptionalHandlers.configReload();
+            check(RestingSaplings.growsIntoDynamicTree(sapling), "with replaceVanillaSaplings on, the game's oak sapling grows into a tree of Dynamic Trees");
+
+            calendar.setDate(year, Season.WINTER, 7);
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            plant(level, soil, spot, sapling);
+            check(TreeSeasons.saplingsRest(level, spot), "on " + calendar.date() + " a sapling in plains rests");
+
+            ItemStack boneMeal = new ItemStack(Items.BONE_MEAL, 5);
+            check(!BoneMealItem.applyBonemeal(boneMeal, level, spot, gardener), "bone meal does nothing on it");
+            check(boneMeal.getCount() == 5, "none is used up: " + boneMeal.getCount() + " of 5 left");
+            check(heard.equals(List.of("above the hotbar: " + RestingSaplings.HINT)), "the player reads the hint once, above the hotbar: " + heard);
+            for (int step = 0; step < 3 && level.getBlockState(spot).is(Blocks.OAK_SAPLING); step++) {
+                grower.advanceTree(level, spot, level.getBlockState(spot), level.getRandom());
+            }
+            BlockState now = level.getBlockState(spot);
+            check(now.is(Blocks.OAK_SAPLING), "when the game grows it by itself it stays a sapling, found " + now);
+            check(level.getEntities(EntityType.ITEM, around, item -> true).isEmpty(), "and nothing drops");
+
+            calendar.setDate(year, Season.SPRING, 7);
+            check(!TreeSeasons.saplingsRest(level, spot), "on " + calendar.date() + " it no longer rests");
+            for (int step = 0; step < 3 && level.getBlockState(spot).is(Blocks.OAK_SAPLING); step++) {
+                grower.advanceTree(level, spot, level.getBlockState(spot), level.getRandom());
+            }
+            now = level.getBlockState(spot);
+            check(TreeHelper.isBranch(now) && TreeHelper.isRooty(level.getBlockState(soil)),
+                    "in spring the game's growing turns it into a young tree of Dynamic Trees, found " + now + " on " + level.getBlockState(soil));
+        } finally {
+            DTConfigs.COMMON.replaceVanillaSaplings.set(replaceBefore);
+            OptionalHandlers.configReload();
+            DynamicLeavesConfig.GROWTH_IN_WINTER.set(growthBefore);
+            BareBranchGameTests.fillBiome(level, box, "minecraft:plains");
+            calendar.setEpochDay(today);
+            clearSapling(level, soil, spot);
+            level.getEntities(EntityType.ITEM, around, item -> true).forEach(item -> item.discard());
+        }
+        check(calendar.date().epochDay() == today, "the date is put back");
+        helper.succeed();
+    }
+
+    /**
+     * A player who hears what the game tells them: every message, above the
+     * hotbar or in the chat, is written down (by its language key where it
+     * has one). Not in creative mode, so that bone meal is used up.
+     *
+     * @param level the world
+     * @param spot  where the player stands
+     * @param heard where the messages go
+     * @return the player
+     */
+    private static Player gardener(ServerLevel level, BlockPos spot, List<String> heard) {
+        return new Player(level, spot, 0.0F, new GameProfile(UUID.randomUUID(), "dynamicleaves-gardener")) {
+            @Override
+            public boolean isSpectator() {
+                return false;
+            }
+
+            @Override
+            public boolean isCreative() {
+                return false;
+            }
+
+            @Override
+            public void displayClientMessage(Component message, boolean overHotbar) {
+                heard.add((overHotbar ? "above the hotbar: " : "in the chat: ")
+                        + (message.getContents() instanceof TranslatableContents text ? text.getKey() : message.getString()));
+            }
+        };
+    }
+
+    /** Puts a grass block and a sapling on a spot, after clearing it. */
+    private static void plant(ServerLevel level, BlockPos soil, BlockPos spot, BlockState sapling) {
+        clearSapling(level, soil, spot);
+        level.setBlock(soil, Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        level.setBlock(spot, sapling, 2);
+    }
+
+    /**
+     * Plants a sapling afresh, gives it bone meal and checks that it turns
+     * into a young tree (a branch on rooty soil) and uses up one bone meal;
+     * then clears the spot again.
+     */
+    private static void sprouts(ServerLevel level, BlockPos soil, BlockPos spot, BlockState sapling, Player player, String what) {
+        plant(level, soil, spot, sapling);
+        ItemStack boneMeal = new ItemStack(Items.BONE_MEAL, 5);
+        boolean took = BoneMealItem.applyBonemeal(boneMeal, level, spot, player);
+        BlockState now = level.getBlockState(spot);
+        boolean grew = TreeHelper.isBranch(now) && TreeHelper.isRooty(level.getBlockState(soil));
+        clearSapling(level, soil, spot);
+        check(took && grew && boneMeal.getCount() == 4,
+                what + " (bone meal taken: " + took + ", " + boneMeal.getCount() + " of 5 left, found " + now + ")");
+    }
+
+    /** Takes away what stands on a sapling's spot: the sapling or young tree, the leaf above it, and the soil. */
+    private static void clearSapling(ServerLevel level, BlockPos soil, BlockPos spot) {
+        for (BlockPos pos : List.of(spot.above(), spot, soil)) {
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1303,8 +1551,17 @@ public final class TreeYearGameTests {
      * test. A test that fails on the way puts the file back all the same
      * ({@link SettingsScreenCheck#restoreAfterTest}), but nothing waits
      * for the watcher then.</p>
+     *
+     * <p>The time limit is far above what the test needs, as for the
+     * sweep's other tests: the game test server ticks as fast as it can,
+     * several thousand times a second while the test waits, and each wait
+     * here gives the game {@link #PATIENCE} of real time, so that a wait
+     * that gives up does so before the limit, with its own message. With a
+     * limit of 20,000 ticks the test once ran out of ticks on GitHub (0.8.4)
+     * about three seconds after it started, while it still waited for the
+     * file watcher.</p>
      */
-    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 20000)
+    @GameTest(template = "empty", batch = "dynamicleaves_tree_year_command", timeoutTicks = 400_000)
     public static void theRestoreCommandRunsAndStops(GameTestHelper helper) {
         check(!Restore.isRunning(), "no restore is running to begin with");
         ServerLevel level = helper.getLevel();

@@ -8,6 +8,7 @@ import io.github.superveryfastcar.dynamicleaves.network.DynamicLeavesNetwork;
 import io.github.superveryfastcar.dynamicleaves.season.LeafCalendar;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
 import io.github.superveryfastcar.dynamicleaves.world.Restore;
+import io.github.superveryfastcar.dynamicleaves.world.RestingSaplings;
 import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import net.minecraft.server.MinecraftServer;
@@ -140,6 +141,9 @@ public final class DynamicLeaves {
             TreeSeasons.install();
         }));
         NeoForge.EVENT_BUS.addListener((ServerAboutToStartEvent event) -> TreeSeasons.install());
+        // Saplings rest in winter too: bone meal does nothing on them then,
+        // and they do not sprout by themselves.
+        RestingSaplings.register(NeoForge.EVENT_BUS);
 
         // The link to Distant Horizons, if it is installed: far crowns
         // keep their leaves all year.

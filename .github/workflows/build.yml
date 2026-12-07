@@ -32,6 +32,11 @@ jobs:
       - name: Game tests
         run: ./gradlew runGameTestServer --console=plain
 
+      # The same tests with Fowl Play and the mods it needs loaded (from
+      # Modrinth): its birds must not stand on bare blocks.
+      - name: Game tests with Fowl Play
+        run: ./gradlew runGameTestServer -Pdynamicleaves.withFowlPlay=true --console=plain
+
       - name: Keep the jar
         uses: actions/upload-artifact@v4
         with:
