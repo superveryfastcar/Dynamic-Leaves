@@ -10,7 +10,7 @@ import org.joml.Vector3f;
 
 /**
  * Makes the faces of the pieces a leaf block is drawn from: outer faces,
- * inner planes, cards, clumps and the boxes of mini branches (see
+ * inner planes, cards, clumps, leaf boxes and the boxes of mini branches (see
  * {@link io.github.superveryfastcar.dynamicleaves.shape.Recipe}).
  *
  * <p>All measures are in pixels of a block, 0 to 16 from one side to the
@@ -242,6 +242,129 @@ final class QuadMaker {
         faces[Direction.EAST.ordinal()] = quad(sprite, new Vector3f[] {at(x1, y0, z1), at(x1, y0, z0), at(x1, y1, z0), at(x1, y1, z1)},
                 acrossZ, downY, tint, true, true);
         return faces;
+    }
+
+    /**
+     * A leaf box: the leaves of a spot that is drawn smaller than a whole
+     * block ({@link io.github.superveryfastcar.dynamicleaves.shape.Recipe}).
+     * Along each axis it runs the whole block if it is joined on both
+     * sides, its size from the joined side if it is joined on one, and it
+     * sits in the middle if it is joined on neither.
+     *
+     * <p>Each face shows the part of the leaf picture that a whole block
+     * would show at the same place. So the faces of boxes that meet, and
+     * of a box and the whole block next to it, carry on from one to the
+     * other without a seam.</p>
+     *
+     * @param sprite the leaf texture
+     * @param size   the size of the box in pixels
+     * @param free   the sides the box is not joined on, one bit per
+     *               direction in the order of {@link Direction#ordinal()}
+     * @param tint   the tint number of the leaf block's own faces
+     * @return six faces, in the order of {@link Direction#ordinal()}
+     */
+    static BakedQuad[] leafBox(TextureAtlasSprite sprite, int size, int free, int tint) {
+        float[] lo = new float[3];
+        float[] hi = new float[3];
+        for (Direction.Axis axis : Direction.Axis.values()) {
+            int index = axis.ordinal();
+            boolean low = (free & 1 << Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE).ordinal()) == 0;
+            boolean high = (free & 1 << Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE).ordinal()) == 0;
+            if (low && high) {
+                lo[index] = 0.0F;
+                hi[index] = 16.0F;
+            } else if (low) {
+                lo[index] = 0.0F;
+                hi[index] = size;
+            } else if (high) {
+                lo[index] = 16.0F - size;
+                hi[index] = 16.0F;
+            } else {
+                // Whole pixels, so that the pixels of the picture stay whole.
+                lo[index] = (16 - size) / 2;
+                hi[index] = lo[index] + size;
+            }
+        }
+        BakedQuad[] faces = new BakedQuad[6];
+        for (Direction side : DIRECTIONS) {
+            faces[side.ordinal()] = inPlace(sprite, side, lo, hi, tint);
+        }
+        return faces;
+    }
+
+    /**
+     * A floor: the face of a whole leaf block, drawn by the leaf box that
+     * leans on it. It lies in the side of the box's block and looks into
+     * that block, where the neighbor's own outer face would be.
+     *
+     * @param sprite the leaf texture
+     * @param side   the side of the box's block the whole leaf block stands on
+     * @param tint   the tint number of the leaf block's own faces
+     */
+    static BakedQuad floor(TextureAtlasSprite sprite, Direction side, int tint) {
+        float[] lo = {0.0F, 0.0F, 0.0F};
+        float[] hi = {16.0F, 16.0F, 16.0F};
+        // Flat in the side of the block: a box with no depth, of which the face that looks back in is taken.
+        int axis = side.getAxis().ordinal();
+        float plane = side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 16.0F : 0.0F;
+        lo[axis] = plane;
+        hi[axis] = plane;
+        return inPlace(sprite, side.getOpposite(), lo, hi, tint);
+    }
+
+    /**
+     * One face of a box of leaves that shows the part of the leaf picture
+     * a whole block would show at the same place.
+     *
+     * <p>The face takes no soft shadows. The game works those out for a
+     * face inside a block from the block itself, and a leaf block counts
+     * as a full block there: every face of a small leaf spot would come
+     * out much darker than the whole leaf blocks around it. Without them
+     * it is as bright as a whole block's face in the open.</p>
+     *
+     * @param side which face of the box
+     * @param lo   where the box starts along x, y and z, in pixels
+     * @param hi   where it ends
+     */
+    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint) {
+        float[][] points = corners(side, lo, hi);
+        Vector3f[] corners = new Vector3f[4];
+        float[] u = new float[4];
+        float[] v = new float[4];
+        for (int i = 0; i < 4; i++) {
+            float x = points[i][0];
+            float y = points[i][1];
+            float z = points[i][2];
+            corners[i] = at(x, y, z);
+            // The same picture positions face() gives the corners of a whole block's face, unturned.
+            switch (side) {
+                case DOWN -> {
+                    u[i] = x;
+                    v[i] = 16.0F - z;
+                }
+                case UP -> {
+                    u[i] = x;
+                    v[i] = z;
+                }
+                case NORTH -> {
+                    u[i] = 16.0F - x;
+                    v[i] = 16.0F - y;
+                }
+                case SOUTH -> {
+                    u[i] = x;
+                    v[i] = 16.0F - y;
+                }
+                case WEST -> {
+                    u[i] = z;
+                    v[i] = 16.0F - y;
+                }
+                case EAST -> {
+                    u[i] = 16.0F - z;
+                    v[i] = 16.0F - y;
+                }
+            }
+        }
+        return quad(sprite, corners, u, v, tint, true, false);
     }
 
     /**

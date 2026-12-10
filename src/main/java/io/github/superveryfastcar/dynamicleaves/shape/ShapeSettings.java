@@ -81,11 +81,11 @@ public record ShapeSettings(LeafShape shape, boolean fastLeaves, int maxFaces, i
      * 3 open sides and outermost tips from 4; cards 30 wide and 26 tall;
      * clumps of 12, 8 and 10; in winter a mini branch with three thinner
      * twigs on every leaf spot that touches a branch (with "more twigs":
-     * also from supply number 3); buds of 4; in spring clumps of 8, then
-     * 12; in autumn clumps of 12, then 8.
+     * also from supply number 3); buds of 4; in spring leaf spots of 6,
+     * then 12; in autumn of 12 (halfway to the next), then 8, then 4.
      */
     public static final ShapeSettings DEFAULT = new ShapeSettings(LeafShape.MIXED, false, 6, 3, 4, 30, 26, 12, 8, 10,
-            WinterTwigs.NEAR, 3, 8, 12, MiniBranch.MAX_FORKS, 4, 12, 8);
+            WinterTwigs.NEAR, 3, 6, 12, MiniBranch.MAX_FORKS, 4, 8, 4);
 
     /** Forces every number into its allowed range. */
     public ShapeSettings {

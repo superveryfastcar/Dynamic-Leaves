@@ -278,6 +278,10 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         private final BakedQuad[][][][] clumps = new BakedQuad[LeafPicture.COUNT][16][7][];
         /** Tufts (clumps on the end of a mini branch) by picture, size, growing direction and where they end. */
         private final Map<Integer, BakedQuad[]> tufts = new HashMap<>();
+        /** Leaf boxes by size in pixels and by the sides they are not joined on; six faces each, by side. */
+        private final BakedQuad[][][] boxes = new BakedQuad[16][64][];
+        /** Floors by side: the faces of whole leaf blocks that leaf boxes draw for them. */
+        private final BakedQuad[] floors = new BakedQuad[6];
         /** Mini branches by growing direction, by where they start, by variant and by the number of their thinner twigs. */
         private final BakedQuad[][][][][] branches = new BakedQuad[6][4][Recipe.VARIANTS][MiniBranch.MAX_FORKS + 1][];
         /** The sticks that carry a clump, by growing direction, by where they start and by the clump's size. */
@@ -303,6 +307,9 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         }
 
         private Built make(int recipe) {
+            if (Recipe.boxed(recipe)) {
+                return makeBox(recipe);
+            }
             int open = Recipe.open(recipe);
             int variant = Recipe.variant(recipe);
             LeafStage stage = Recipe.stage(recipe);
@@ -373,6 +380,47 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
                 solid.addAll(body);
             }
             return new Built(recipe, List.copyOf(cutout), solid.isEmpty() ? NOTHING : List.copyOf(solid), bark);
+        }
+
+        /**
+         * The faces of a recipe with a leaf box: on each side the box's
+         * own face, or the face of the whole leaf block it leans on, and
+         * the mini branch if the spot shows one. All of it is drawn the
+         * same whether leaves are see-through or not. The picture is the
+         * plain leaf picture at every stage: a spot shows how many leaves
+         * it has by its size alone.
+         */
+        private Built makeBox(int recipe) {
+            int floor = Recipe.boxFloors(recipe);
+            BakedQuad[] box = box(Recipe.boxSize(recipe), Recipe.open(recipe));
+            List<BakedQuad> quads = new ArrayList<>(Recipe.FACES_PER_BOX + MiniBranch.faceCount(MiniBranch.DEEP, MiniBranch.MAX_FORKS));
+            for (Direction side : DIRECTIONS) {
+                quads.add((floor & 1 << side.ordinal()) != 0 ? floor(side) : box[side.ordinal()]);
+            }
+            int bark = 0;
+            Direction grow = Recipe.twig(recipe);
+            if (grow != null && sprites.bark() != null) {
+                bark = -quads.size();
+                addAll(quads, branch(grow, Recipe.twigBase(recipe), Recipe.variant(recipe), Recipe.forks(recipe, settings.forks())));
+                bark += quads.size();
+            }
+            List<BakedQuad> all = List.copyOf(quads);
+            return new Built(recipe, all, all, bark);
+        }
+
+        private BakedQuad[] box(int size, int free) {
+            BakedQuad[][] row = boxes[size];
+            if (row[free] == null) {
+                row[free] = QuadMaker.leafBox(sprites.leaf(LeafPicture.FULL), size, free, tint);
+            }
+            return row[free];
+        }
+
+        private BakedQuad floor(Direction side) {
+            if (floors[side.ordinal()] == null) {
+                floors[side.ordinal()] = QuadMaker.floor(sprites.leaf(LeafPicture.FULL), side, tint);
+            }
+            return floors[side.ordinal()];
         }
 
         private BakedQuad face(LeafPicture picture, Direction side, int turn) {

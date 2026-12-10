@@ -89,7 +89,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
      * on 4 times a day.
      */
     public static final SeasonSettings DEFAULT = new SeasonSettings(
-            true, 7.0, 7.0, 4.0, 1.0, 1.0, 16, 4, 0.4, 0.6, 4, DEFAULT_KINDS);
+            true, 7.0, 7.0, 4.0, 1.0, 1.0, 16, 4, 0.25, 1.0, 4, DEFAULT_KINDS);
 
     /** Forces every value into its allowed range. */
     public SeasonSettings {
@@ -100,8 +100,8 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
         shiftDays = clamp(shiftDays, 0.0, MAX_EXTRA_DAYS, 1.0);
         shiftPatch = Math.max(MIN_PATCH, Math.min(MAX_PATCH, shiftPatch));
         stepsPerDay = Math.max(MIN_STEPS, Math.min(MAX_STEPS, stepsPerDay));
-        spotShare = clamp(spotShare, MIN_SPOT_SHARE, 1.0, 0.4);
-        depthWeight = clamp(depthWeight, 0.0, 1.0, 0.6);
+        spotShare = clamp(spotShare, MIN_SPOT_SHARE, 1.0, 0.25);
+        depthWeight = clamp(depthWeight, 0.0, 1.0, 1.0);
         deepest = Math.max(MIN_DEEPEST, Math.min(MAX_DEEPEST, deepest));
         // A copy that cannot be changed, in the order of the block ids, so
         // that two settings with the same kinds are equal and are written

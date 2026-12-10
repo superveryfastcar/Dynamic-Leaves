@@ -51,12 +51,12 @@ public enum LeafStage {
     }
 
     /**
-     * Whether a leaf block at this stage hides what lies behind it well
-     * enough that a neighboring leaf block need not draw its face toward
-     * it: only in full leaf or nearly so.
+     * Whether a leaf spot at this stage has all its leaves and so, unless
+     * it is a small tip of its crown, fills its whole block: only in full
+     * leaf. At every other stage it is drawn smaller, if at all.
      */
     public boolean covers() {
-        return this == FULL || this == THIN;
+        return this == FULL;
     }
 
     /**

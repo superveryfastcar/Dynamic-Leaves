@@ -2,7 +2,6 @@ package io.github.superveryfastcar.dynamicleaves.shape;
 
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.util.PosHash;
-import javax.annotation.Nullable;
 import net.minecraft.core.Direction;
 
 /**
@@ -12,27 +11,23 @@ import net.minecraft.core.Direction;
  * same {@link Recipe}.
  *
  * <h2>The rules in leaf</h2>
- * For a block in full leaf, and in the first stage of autumn (the same
- * pieces, with a thinned leaf picture):
+ * For a leaf block in full leaf that is drawn as a whole block:
  * <ul>
  *   <li>A leaf block with no open side is buried in the crown and shows
- *       nothing, in every shape and at every stage.</li>
- *   <li><b>Plain</b>: the outer faces of the cube and nothing else, at
- *       every stage that has leaves; only the leaf picture changes through
- *       the year. Leaf blocks do not hide each other's faces in this shape,
- *       as in the unmodded game. (In full leaf a plain block is not drawn
- *       from a recipe at all, but by the model it had before.)</li>
+ *       nothing, in every shape.</li>
+ *   <li><b>Plain</b>: the model the block had before, a plain cube. Leaf
+ *       blocks do not hide each other's faces in this shape, as in the
+ *       unmodded game.</li>
  *   <li><b>Shell</b>: outer faces on the open sides, and an inner plane
  *       behind each pair of sides of which at least one is open.</li>
  *   <li><b>Bushy</b>: outer faces, one card, one inner plane, and a second
  *       card on a tip of the crown.</li>
- *   <li><b>Tufts</b>: a tip becomes a clump of leaves, an outermost tip a
- *       smaller clump (on a stick, where the limit on faces allows);
- *       every other block is drawn as shell.</li>
- *   <li><b>Mixed</b>: an outermost tip becomes a clump (on a stick, where
- *       the limit on faces allows); every other block is drawn as bushy.</li>
+ *   <li><b>Tufts</b>: as shell, but the tips of the crown are drawn
+ *       smaller ({@link #grownSize}).</li>
+ *   <li><b>Mixed</b>: as bushy, but the outermost tips of the crown are
+ *       drawn smaller.</li>
  *   <li><b>Fast leaves</b>: outer faces and one inner plane, whatever the
- *       shape.</li>
+ *       shape, and no smaller tips.</li>
  * </ul>
  *
  * <h2>The limit on faces</h2>
@@ -41,63 +36,51 @@ import net.minecraft.core.Direction;
  * are always drawn. The other pieces are added one at a time, in the order
  * the rules above name them, and a piece that would go over the limit is
  * left out. With the limit at 6, the number of faces of a plain cube, a
- * block with one or two open sides still gets everything, a block with
- * three or four open sides gets one card and no plane, and a clump comes
- * without the stick that would carry it.
+ * block with one or two open sides still gets everything, and a block with
+ * three or four open sides gets one card and no plane. A leaf box is
+ * always six faces.
  *
  * <p>The mini branch of a leaf spot that has lost its leaves
  * ({@link MiniBranch}) is not leaves and is not counted against this
  * limit. What it costs is set by the number of its thinner twigs
  * ({@link ShapeSettings#twigForks}).</p>
  *
- * <h2>Clumps</h2>
- * A clump sits against the side on which the block hangs on to its tree
- * ({@link Surround#support}), so it rests on its branch like a smaller
- * leaf block. Where the limit on faces allows a stick under it, it sits
- * at the far end of the block instead: the stick grows from the branch
- * across the gap and ends inside the clump, like a spray of leaves at the
- * end of a twig. A leaf block that touches nothing is never made a clump,
- * and neither is one with something resting on top (a layer of snow),
- * because the snow would hang in the air.
+ * <h2>Sizes, and nothing else</h2>
+ * These are the rules coolcritter22 set for how a tree loses its leaves
+ * and gets them back (2026-12-10):
+ * <ol>
+ *   <li>A leaf spot shows how many leaves it has by its <b>size</b>, and
+ *       by its color, which is the business of the tint. The leaf picture
+ *       is always the plain one; nothing is thinned or made see-through.</li>
+ *   <li>Leaves grow <b>strictly outward</b>: of two leaf spots that touch,
+ *       the one further out is never the larger. The order in which the
+ *       spots of a tree change is the leaf calendar's
+ *       ({@link io.github.superveryfastcar.dynamicleaves.season.LeafClock}):
+ *       by the supply number of Dynamic Trees and nothing else. Here the
+ *       rule shows in {@link #grownSize}: a spot on which another one
+ *       hangs is never drawn as a small tip.</li>
+ *   <li>Small leaf spots next to each other <b>connect</b>: each is a
+ *       leaf box that reaches the side of its block wherever a neighbor
+ *       has something to lean on ({@link Recipe}), so two of them side by
+ *       side are one shape, and so are a small one and the whole block it
+ *       sits on.</li>
+ * </ol>
+ * The size of a spot is the size of its stage ({@link #stageSize}), but
+ * never more than the size it has in full leaf ({@link #grownSize}). A
+ * spot of 16 pixels is a whole block and is drawn by the rules in leaf.
+ * Any smaller spot is a leaf box. This goes for every shape, plain too.
  *
- * <h2>The rules through the year</h2>
- * Autumn runs like spring backwards: a leaf block thins, shrinks toward
- * the side it hangs on to, and is gone. For every shape but plain:
- * <ul>
- *   <li><b>Thinner</b> (most leaves gone): the block shrinks to a clump
- *       against the side it hangs on to ({@link ShapeSettings#fallSize}).
- *       On a spot with a mini branch ({@link #twigSpot}) its main twig
- *       shows through the thinned leaves ({@link Recipe#forks}).</li>
- *   <li><b>Last leaves</b> (the end of a spot's autumn): a spot with a
- *       mini branch shows it with a small clump of leaves on the end of
- *       its main twig ({@link ShapeSettings#lastSize},
- *       {@link MiniBranch#tuftEnd}); any other spot a clump of that size
- *       against the side it hangs on to.</li>
- *   <li><b>Bare</b>: the mini branch on a spot that has one, nothing
- *       elsewhere.</li>
- *   <li><b>Buds</b>: as bare, with a bud on the end of the main twig
- *       ({@link ShapeSettings#budSize}).</li>
- *   <li><b>First leaves</b>: as the last leaves, with the young leaves of
- *       spring and its own size ({@link ShapeSettings#firstSize}).</li>
- *   <li><b>Half grown</b>: a larger clump against the side the block hangs
- *       on to ({@link ShapeSettings#halfSize}).</li>
- * </ul>
- * A clump of autumn or spring is never larger than the clump the spot is
- * in full leaf, and a spot that is a clump in full leaf keeps that clump
- * while it is thinner or half grown. A spot that hangs on to nothing (or
- * carries snow) cannot shrink toward a side: it stays a whole block while
- * it is thinner or half grown, and shows two upright planes of leaves for
- * its last and first ones. None of these needs more than six faces of
- * leaves, so the limit on faces always holds.
+ * <p>A leaf box with nothing to lean on would hang in the air; such a
+ * spot shows nothing. The order of the calendar sees to it that this does
+ * not happen on a tree: a spot never outlasts the one it hangs on.</p>
  *
- * <h2>Inside the crown</h2>
- * A block whose six neighbors are all leaf blocks or full blocks
- * ({@link Surround#sheltered}) is buried in summer and costs nothing. While
- * leaves fall or come back, its neighbors show few leaves and it can be
- * seen between them, but never close up and never whole. While it is
- * thinner or half grown it is drawn as the outer faces toward the
- * neighbors that have stopped hiding it and nothing else: the inside of a
- * crown stays a mass of leaves while its outside shrinks.
+ * <h2>Twigs</h2>
+ * A spot with a mini branch ({@link #twigSpot}) shows it once it is bare,
+ * with a bud on the end of its main twig in the days before the first
+ * leaves ({@link ShapeSettings#budSize}). It shows it already under its
+ * last leaves of autumn and still under its first of spring, so that the
+ * twig does not appear from nowhere: the small box of leaves sits at the
+ * foot of the twig, against the branch.
  *
  * <h2>Where a mini branch starts</h2>
  * A mini branch grows away from the side its spot hangs on to. Next to
@@ -180,15 +163,6 @@ public final class ShapeRules {
     }
 
     /**
-     * Where the stick starts that carries a clump at the far end of its
-     * block: at the block's side, or inside the wood next to a branch
-     * whose bark lies behind the side.
-     */
-    private static int stemBase(int surround) {
-        return Surround.wood(surround) != null && !Surround.woodReaches(surround) ? MiniBranch.REACH : MiniBranch.FLUSH;
-    }
-
-    /**
      * The recipe of one leaf block in full leaf.
      *
      * @param settings the shape and its numbers
@@ -197,7 +171,15 @@ public final class ShapeRules {
      * @return the recipe
      */
     public static int recipe(ShapeSettings settings, int surround, int variant) {
-        return recipe(settings, surround, variant, LeafStage.FULL, false);
+        return recipe(settings, surround, variant, LeafStage.FULL, false, 0);
+    }
+
+    /**
+     * The recipe of one leaf block that leans on no whole leaf block; see
+     * {@link #recipe(ShapeSettings, int, int, LeafStage, boolean, int)}.
+     */
+    public static int recipe(ShapeSettings settings, int surround, int variant, LeafStage stage, boolean twigSpot) {
+        return recipe(settings, surround, variant, stage, twigSpot, 0);
     }
 
     /**
@@ -211,39 +193,142 @@ public final class ShapeRules {
      * @param stage    the stage of the leaf calendar the block is at
      * @param twigSpot whether the spot has a mini branch ({@link #twigSpot});
      *                 only looked at in the stages that draw one
+     * @param whole    the sides on which a leaf block stands that is drawn
+     *                 as a whole block, one bit per direction. Only looked
+     *                 at for a spot that is drawn as a leaf box
+     *                 ({@link #size} under 16), which draws the faces of
+     *                 those neighbors; 0 will do for any other.
      * @return the recipe
      */
-    public static int recipe(ShapeSettings settings, int surround, int variant, LeafStage stage, boolean twigSpot) {
+    public static int recipe(ShapeSettings settings, int surround, int variant, LeafStage stage, boolean twigSpot,
+                             int whole) {
         int open = Surround.open(surround);
         int recipe = Recipe.withStage(Recipe.start(open, variant), stage);
+        if (stage.leafless()) {
+            return twigSpot && open != 0 ? leafless(settings, recipe, surround, stage) : recipe;
+        }
+        int size = size(settings, surround, stage);
+        if (size < WHOLE_BLOCK) {
+            return box(settings, surround, variant, stage, twigSpot, whole, size);
+        }
         if (open == 0) {
             return recipe;
         }
-        if (settings.shape() == LeafShape.PLAIN) {
-            if (stage.leafless()) {
-                return twigSpot ? leafless(settings, recipe, surround, stage) : recipe;
-            }
+        if (settings.shape() == LeafShape.PLAIN || Surround.sheltered(surround)) {
             return recipe | Recipe.FACES_BIT;
         }
-        Direction support = Surround.loaded(surround) ? null : Surround.support(surround);
-        boolean sheltered = Surround.sheltered(surround);
+        return inLeaf(settings, recipe, open, variant);
+    }
+
+    /** The size of a leaf spot that is drawn as a whole block, in pixels. */
+    public static final int WHOLE_BLOCK = 16;
+
+    /**
+     * The size a leaf spot is drawn at, in pixels: the size of its stage,
+     * but never more than its size in full leaf. {@link #WHOLE_BLOCK} for
+     * a whole block, 0 for a spot without leaves.
+     *
+     * @param surround what stands around the block ({@link Surround})
+     */
+    public static int size(ShapeSettings settings, int surround, LeafStage stage) {
+        return Math.min(stageSize(settings, stage), grownSize(settings, Surround.hold(surround)));
+    }
+
+    /**
+     * The size of a leaf spot at a stage of the leaf calendar, in pixels,
+     * if it is a whole block in full leaf. In autumn a spot goes from 16
+     * to halfway between 16 and {@link ShapeSettings#fallSize}, to that
+     * size, to {@link ShapeSettings#lastSize}, to nothing. In spring it
+     * comes back by {@link ShapeSettings#firstSize} and
+     * {@link ShapeSettings#halfSize}.
+     */
+    public static int stageSize(ShapeSettings settings, LeafStage stage) {
         switch (stage) {
+            case THIN:
+                return (WHOLE_BLOCK + settings.fallSize()) / 2;
             case THINNER:
-                return mostly(settings, recipe, surround, variant, support, sheltered, twigSpot, true);
+                return settings.fallSize();
             case LAST:
-                return few(settings, recipe, surround, variant, support, sheltered, twigSpot, settings.lastSize());
+                return settings.lastSize();
             case BARE:
             case BUDS:
-                return twigSpot ? leafless(settings, recipe, surround, stage) : recipe;
+                return 0;
             case FIRST:
-                return few(settings, recipe, surround, variant, support, sheltered, twigSpot, settings.firstSize());
+                return settings.firstSize();
             case HALF:
-                return mostly(settings, recipe, surround, variant, support, sheltered, false, false);
+                return settings.halfSize();
             case FULL:
-            case THIN:
             default:
-                return sheltered ? recipe | Recipe.FACES_BIT : inLeaf(settings, recipe, open, variant, support, stemBase(surround));
+                return WHOLE_BLOCK;
         }
+    }
+
+    /**
+     * The size of a leaf spot in full leaf, in pixels: {@link #WHOLE_BLOCK}
+     * for nearly all, less for the tips of a crown in the shapes that draw
+     * them smaller. With "mixed", a block with so many free sides that it
+     * counts as an outermost tip ({@link ShapeSettings#clumpSides}) has
+     * the size {@link ShapeSettings#clumpSize}. With "tufts" such a block
+     * has the size {@link ShapeSettings#tipSize}, and an ordinary tip
+     * ({@link ShapeSettings#tipSides}) the size {@link ShapeSettings#tuftSize}.
+     *
+     * <p>The free sides are counted from blocks alone, not from leaves, so
+     * a tip is the same tip all year, and its neighbors can find out about
+     * it ({@link Surround#hold(int)}). A block on which a leaf block
+     * further out hangs is never a tip: nothing further out may be larger
+     * than what it hangs on.</p>
+     *
+     * @param hold how the block is held in its crown ({@link Surround#hold(int)})
+     */
+    public static int grownSize(ShapeSettings settings, int hold) {
+        if (hold == 0 || settings.fastLeaves()) {
+            return WHOLE_BLOCK;
+        }
+        // The sides on which neither a leaf block nor a full block stands.
+        int free = 6 - (hold - 1);
+        switch (settings.shape()) {
+            case TUFTS:
+                if (free >= settings.clumpSides()) {
+                    return settings.tipSize();
+                }
+                return free >= settings.tipSides() ? settings.tuftSize() : WHOLE_BLOCK;
+            case MIXED:
+                return free >= settings.clumpSides() ? settings.clumpSize() : WHOLE_BLOCK;
+            default:
+                return WHOLE_BLOCK;
+        }
+    }
+
+    /**
+     * A leaf spot that is drawn smaller than a whole block: a leaf box
+     * (see {@link Recipe}), joined to every neighbor that has something
+     * for leaves to lean on. Under its last and first leaves a spot with a
+     * mini branch shows that as well.
+     *
+     * @param whole the sides on which a leaf block stands that is drawn as
+     *              a whole block
+     * @param size  the size of the box in pixels, under {@link #WHOLE_BLOCK}
+     */
+    private static int box(ShapeSettings settings, int surround, int variant, LeafStage stage, boolean twigSpot,
+                           int whole, int size) {
+        // Covered sides have a leaf block with leaves or a full block; a branch counts as well.
+        int joined = ~Surround.open(surround) & Surround.OPEN_MASK | Surround.woodSides(surround);
+        if (Surround.loaded(surround)) {
+            // What rests on top must not hang in the air.
+            joined |= 1 << Direction.UP.ordinal();
+        }
+        int free = ~joined & Surround.OPEN_MASK;
+        if (joined == 0 || (whole & joined) == Surround.OPEN_MASK) {
+            // Nothing to lean on, or buried between whole leaf blocks: nothing to see.
+            return Recipe.withStage(Recipe.start(free, 0), stage);
+        }
+        // In the plain shape a whole leaf block draws all its faces itself.
+        int floor = settings.shape() == LeafShape.PLAIN ? 0 : whole;
+        int recipe = Recipe.box(free, floor, size, stage);
+        if (twigSpot && stage.bareBlock()) {
+            recipe = Recipe.withTwig(Recipe.withVariant(recipe, variant), Surround.grow(surround), twigBase(surround));
+        }
+        return recipe;
     }
 
     /**
@@ -258,128 +343,20 @@ public final class ShapeRules {
         return result;
     }
 
-    /**
-     * A spot with its last leaves of autumn or its first of spring: a
-     * small clump. On a spot with a mini branch the clump sits on the end
-     * of the main twig; elsewhere against the side the block hangs on to.
-     * If that side is a leaf block with no leaves to speak of, the clump
-     * would hang in the air with nothing near it, so the spot shows
-     * nothing: the last leaves of a tree hang on its twigs and on what is
-     * still in leaf, and the first ones come out there.
-     * A spot that hangs on to nothing shows upright planes of leaves.
-     *
-     * @param wanted the side of the clump ({@link ShapeSettings#lastSize}
-     *               or {@link ShapeSettings#firstSize})
-     */
-    private static int few(ShapeSettings settings, int recipe, int surround, int variant, @Nullable Direction support,
-                           boolean sheltered, boolean twigSpot, int wanted) {
-        int size = smallClump(settings, Recipe.open(recipe), wanted);
-        if (twigSpot) {
-            return Recipe.withClump(Recipe.withTwig(recipe, Surround.grow(surround), twigBase(surround)), size, null);
-        }
-        if (support != null) {
-            return Surround.supportBare(surround) ? recipe : Recipe.withClump(recipe, size, support);
-        }
-        return sheltered ? recipe | uprightPlane(variant) : recipe | Recipe.PLANE_X | Recipe.PLANE_Z;
-    }
-
-    /**
-     * A spot with most of its leaves gone in autumn, or half grown in
-     * spring: a clump against the side the block hangs on to. In autumn a
-     * spot with a mini branch shows its main twig through the thinned
-     * leaves.
-     *
-     * @param twigSpot whether the spot has a mini branch
-     * @param fall     true in autumn ({@link LeafStage#THINNER}), false in
-     *                 spring ({@link LeafStage#HALF})
-     */
-    private static int mostly(ShapeSettings settings, int recipe, int surround, int variant, @Nullable Direction support,
-                              boolean sheltered, boolean twigSpot, boolean fall) {
-        int open = Recipe.open(recipe);
-        if (sheltered) {
-            return recipe | Recipe.FACES_BIT;
-        }
-        if (support == null) {
-            // Nothing to shrink toward. Half-grown leaves have no card pictures, so spring takes the shell.
-            return fall ? inLeaf(settings, recipe, open, variant, null, MiniBranch.FLUSH)
-                    : shell(recipe, open, variant, settings.maxFaces(), 3);
-        }
-        int result;
-        if (leafClump(settings, Integer.bitCount(open)) != 0) {
-            // A clump in full leaf: the same clump in the same place, so that it does not jump.
-            result = inLeaf(settings, recipe, open, variant, support, stemBase(surround));
-        } else {
-            result = Recipe.withClump(recipe, fall ? settings.fallSize() : settings.halfSize(), support);
-        }
-        if (fall && twigSpot && Recipe.twig(result) == null) {
-            result = Recipe.withTwig(result, Surround.grow(surround), twigBase(surround));
-        }
-        return result;
-    }
-
-    /** The pieces of a block in leaf: the rules of the shapes. */
-    private static int inLeaf(ShapeSettings settings, int recipe, int open, int variant, @Nullable Direction support,
-                              int stemBase) {
+    /** The pieces of a whole block in leaf: the rules of the shapes. */
+    private static int inLeaf(ShapeSettings settings, int recipe, int open, int variant) {
         if (settings.fastLeaves()) {
             return shell(recipe, open, variant, settings.maxFaces(), 1);
         }
-        int openCount = Integer.bitCount(open);
-        int size = support == null ? 0 : leafClump(settings, openCount);
         switch (settings.shape()) {
-            case TUFTS:
-                if (size != 0) {
-                    return clump(recipe, open, size, support, openCount >= settings.clumpSides(), settings.maxFaces(), stemBase);
-                }
-                return shell(recipe, open, variant, settings.maxFaces(), 3);
             case MIXED:
-                if (size != 0) {
-                    return clump(recipe, open, size, support, true, settings.maxFaces(), stemBase);
-                }
-                return bushy(recipe, open, openCount, variant, settings);
             case BUSHY:
-                return bushy(recipe, open, openCount, variant, settings);
+                return bushy(recipe, open, Integer.bitCount(open), variant, settings);
+            case TUFTS:
             case SHELL:
             default:
                 return shell(recipe, open, variant, settings.maxFaces(), 3);
         }
-    }
-
-    /**
-     * The side of the clump a block with a side to hang on to is drawn as
-     * in full leaf, or 0 if it is drawn as a whole block.
-     *
-     * @param openCount how many of its sides are open
-     */
-    private static int leafClump(ShapeSettings settings, int openCount) {
-        if (settings.fastLeaves()) {
-            return 0;
-        }
-        switch (settings.shape()) {
-            case TUFTS:
-                if (openCount >= settings.clumpSides()) {
-                    return settings.tipSize();
-                }
-                return openCount >= settings.tipSides() ? settings.tuftSize() : 0;
-            case MIXED:
-                return openCount >= settings.clumpSides() ? settings.clumpSize() : 0;
-            default:
-                return 0;
-        }
-    }
-
-    /**
-     * The side of a clump of autumn or spring: the size wanted, but not
-     * larger than the clump the spot is in full leaf (a spot must not
-     * shrink when its leaves are grown, nor grow while it loses them).
-     */
-    private static int smallClump(ShapeSettings settings, int open, int wanted) {
-        int grown = leafClump(settings, Integer.bitCount(open));
-        return grown == 0 ? wanted : Math.min(wanted, grown);
-    }
-
-    /** One of the two upright inner planes, picked by the position's variant. */
-    private static int uprightPlane(int variant) {
-        return (variant & 1) == 0 ? Recipe.PLANE_X : Recipe.PLANE_Z;
     }
 
     /**
@@ -425,22 +402,6 @@ public final class ShapeRules {
             cards = 2;
         }
         return Recipe.withCards(result, cards);
-    }
-
-    /**
-     * A clump. If a stick is wanted and fits under the limit, the stick
-     * grows away from the side the block hangs on to and the clump sits
-     * at its far end; otherwise the clump sits against the side the block
-     * hangs on to.
-     *
-     * @param stemBase where the stick starts ({@link #stemBase})
-     */
-    private static int clump(int recipe, int open, int size, Direction support, boolean twig, int maxFaces, int stemBase) {
-        Direction far = support.getOpposite();
-        if (twig && Recipe.clumpFaces(open, far) + Recipe.FACES_PER_STEM <= maxFaces) {
-            return Recipe.withTwig(Recipe.withClump(recipe, size, far), far, stemBase);
-        }
-        return Recipe.withClump(recipe, size, support);
     }
 
     /** An inner plane behind each pair of opposite sides of which at least one is open. */
