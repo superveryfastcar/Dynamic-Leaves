@@ -288,6 +288,48 @@ public final class LeafCalendarGameTests {
         helper.succeed();
     }
 
+    /**
+     * Leaves grow strictly outward (coolcritter22's rule of 2026-12-10): of
+     * two leaf spots that touch, the one further out, which is the one with
+     * the lower supply number of Dynamic Trees, is never the larger. Checked
+     * with the mod's own rules at every step of the year, for spots side by
+     * side in every direction, so also across the delay that differs from
+     * column to column.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_calendar")
+    public static void leavesGrowStrictlyOutward(GameTestHelper helper) {
+        SeasonSettings settings = SeasonSettings.DEFAULT;
+        ShapeSettings sizes = ShapeSettings.DEFAULT;
+        int pairs = 0;
+        int unequal = 0;
+        for (long step = 0; step < stepsPerYear(settings, YEAR); step++) {
+            LeafClock clock = LeafClock.of(settings, YEAR, step);
+            if (clock.allFull()) {
+                continue;
+            }
+            for (int number = 0; number < 300; number++) {
+                Spot outer = Spot.number(number);
+                if (outer.depth() == settings.deepest()) {
+                    continue;
+                }
+                Direction side = Direction.values()[number % 6];
+                for (int deeper = outer.depth() + 1; deeper <= settings.deepest(); deeper++) {
+                    Spot inner = new Spot(outer.x() + side.getStepX(), outer.y() + side.getStepY(), outer.z() + side.getStepZ(), deeper);
+                    int outerSize = ShapeRules.stageSize(sizes, outer.at(clock, OAK));
+                    int innerSize = ShapeRules.stageSize(sizes, inner.at(clock, OAK));
+                    check(outerSize <= innerSize, "a leaf spot is never larger than the one it hangs on: " + outerSize + " on " + innerSize
+                            + " at step " + step + ", " + outer + " next to " + inner);
+                    pairs++;
+                    if (outerSize != innerSize) {
+                        unequal++;
+                    }
+                }
+            }
+        }
+        check(pairs > 10_000 && unequal > 1_000, "enough pairs were looked at while they differed: " + unequal + " of " + pairs);
+        helper.succeed();
+    }
+
     /** Trees start apart by where they stand, but by no more than the rules allow, and neighbors start together. */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void treesStartApart(GameTestHelper helper) {
