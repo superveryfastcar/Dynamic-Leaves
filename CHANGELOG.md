@@ -23,7 +23,12 @@ approved by coolcritter22 on 2026-12-11). Needs Seasons 0.20.0.
 - **A player's game that has not got a far place's climate yet** draws it by
   its biome for a moment; Seasons sends the climate of the land around a
   player as they move, and the leaves are drawn again when it comes.
-- `/dynamicleaves status` says where the leaves stand at your own place.
+- `/dynamicleaves status` says where the leaves stand at your own place (the
+  counts after it are still by biome, as their text says).
+- The leaf look of a player's game works a place out again as soon as its
+  climate comes, with no wait for the next step of the leaf calendar: it
+  empties its memories when Seasons' places stamp changes
+  (`PlaceYears.placesStamp`, new in Seasons 0.20.0).
 - For developers: `LeafYears.at(biome, x, z)` and `LeafClock.moment(biome,
   x, z)` give the year and moment of a place; the old by-biome questions are
   still there. A clock in a world with a climate by position never says that

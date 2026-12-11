@@ -5,11 +5,11 @@ import io.github.superveryfastcar.calendar.api.Season;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.util.PosHash;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -104,11 +104,11 @@ public final class LeafClock {
 
     /**
      * Where each leaf year of a climate by position stands at this step,
-     * filled the first time a place of that climate is asked about. Never
-     * changed once in use: a new entry makes a new map, which is swapped
-     * in. Compared by identity of the leaf year.
+     * filled the first time a place of that climate is asked about, by
+     * whichever thread asks (the chunk-building threads, the server).
+     * Two threads that fill the same entry put equal moments there.
      */
-    private volatile Reference2ObjectOpenHashMap<LeafYear, LeafMoment> byPlaceYear = new Reference2ObjectOpenHashMap<>();
+    private final ConcurrentHashMap<LeafYear, LeafMoment> byPlaceYear = new ConcurrentHashMap<>();
 
     /** Whether every place is in full leaf, and whether leaves fall anywhere. */
     private final boolean allFull;
@@ -312,11 +312,7 @@ public final class LeafClock {
         LeafMoment moment = byPlaceYear.get(year);
         if (moment == null) {
             moment = year.momentAt(sinceSpring);
-            synchronized (this) {
-                Reference2ObjectOpenHashMap<LeafYear, LeafMoment> next = new Reference2ObjectOpenHashMap<>(byPlaceYear);
-                next.put(year, moment);
-                byPlaceYear = next;
-            }
+            byPlaceYear.put(year, moment);
         }
         return moment;
     }
@@ -369,10 +365,12 @@ public final class LeafClock {
         }
         // The climates by position met so far (both clocks read the same
         // set of years, so the same list). A climate not met yet has
-        // nothing drawn from it that could be out of date.
+        // nothing drawn from it that could be out of date. Worked out
+        // here without keeping them: this runs once a step, over what may
+        // be some thousands of climates.
         for (LeafYear year : years.placeYears()) {
-            LeafMoment mine = momentOf(year);
-            LeafMoment theirs = other.momentOf(year);
+            LeafMoment mine = year.momentAt(sinceSpring);
+            LeafMoment theirs = year.momentAt(other.sinceSpring);
             if (mine.phase() != theirs.phase() || mine.changing() && step != other.step) {
                 return true;
             }

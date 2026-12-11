@@ -1,6 +1,7 @@
 package io.github.superveryfastcar.dynamicleaves.shape;
 
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
@@ -149,6 +150,13 @@ public final class LeafLook implements Surround.LeafCover {
      */
     private WeakReference<LevelReader> rememberedBiomes = new WeakReference<>(null);
     private WeakReference<LeafClock> rememberedClock = new WeakReference<>(null);
+
+    /**
+     * The places stamp of the years the memories were filled from
+     * ({@link LeafYears#placesStamp}): with a climate by position a tile
+     * that comes late gives its places another year, under the same clock.
+     */
+    private long rememberedStamp;
 
     /**
      * Says of a biome whether a leaf spot there may show anything but full
@@ -332,7 +340,11 @@ public final class LeafLook implements Surround.LeafCover {
         // Compared by identity: a new moment is a new clock object. Emptying
         // the memories at every step of the calendar also keeps them from
         // going stale when a server changes which biomes have a winter.
-        if (rememberedClock.get() != clock || rememberedBiomes.get() != biomes) {
+        // With a climate by position, also when the player's game got the
+        // climate of more land (or let some go): the places there had the
+        // year of their biome until now. Seasons draws those chunks again.
+        long stamp = clock.years().placesStamp();
+        if (rememberedClock.get() != clock || rememberedBiomes.get() != biomes || rememberedStamp != stamp) {
             Arrays.fill(known, false);
             Arrays.fill(moments, null);
             Arrays.fill(spotStates, null);
@@ -341,6 +353,7 @@ public final class LeafLook implements Surround.LeafCover {
             quietKnown = false;
             rememberedClock = new WeakReference<>(clock);
             rememberedBiomes = new WeakReference<>(biomes);
+            rememberedStamp = stamp;
         }
     }
 
@@ -438,9 +451,8 @@ public final class LeafLook implements Surround.LeafCover {
      *
      * <p>With a climate by position a player's game may not have the
      * climate of a far chunk yet; until it comes, the place counts by its
-     * biome, and this memory may keep that answer a little longer, until
-     * the next step of the leaf clock starts a new one. Rare, small and
-     * mended by itself.</p>
+     * biome. When it comes, {@link #begin} empties every memory (the
+     * places stamp changed) and Seasons draws those chunks again.</p>
      */
     @Nullable
     private LeafMoment momentAt(int x, int y, int z) {

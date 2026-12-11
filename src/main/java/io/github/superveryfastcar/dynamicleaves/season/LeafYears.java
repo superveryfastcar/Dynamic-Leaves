@@ -160,6 +160,26 @@ public final class LeafYears {
     }
 
     /**
+     * A set made from a given set of Seasons' years, for the tests: they
+     * make the years of a player's game on the server
+     * ({@code PlaceYears.of(..., true)}), which {@link #forLevel} cannot.
+     */
+    public static LeafYears forTests(SeasonSettings settings, CalendarRules rules, PlaceYears source, Registry<Biome> biomes) {
+        return new LeafYears(settings, rules, source, biomes);
+    }
+
+    /**
+     * A number that changes whenever a place may get another leaf year
+     * than before with these years: the climate by position of the side
+     * got or lost tiles, or is new ({@link PlaceYears#placesStamp}). The
+     * same all the time in a world that follows its biomes. Cheap enough
+     * to ask for every leaf block.
+     */
+    public long placesStamp() {
+        return source == null ? 0L : source.placesStamp();
+    }
+
+    /**
      * Whether two sets give every biome the same leaf year: made by equal
      * rules and season lengths from the same years of Seasons for the same
      * list of biomes. Two sets by the calendar alone with equal rules are

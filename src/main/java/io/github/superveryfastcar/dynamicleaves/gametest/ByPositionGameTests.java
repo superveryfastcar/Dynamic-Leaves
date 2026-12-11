@@ -21,6 +21,11 @@ import io.github.superveryfastcar.dynamicleaves.world.TreeSeasons;
 import io.github.superveryfastcar.dynamicleaves.world.WalkSettings;
 import io.github.superveryfastcar.seasons.climate.SeasonClimate;
 import io.github.superveryfastcar.seasons.climate.field.ClimateField;
+import io.github.superveryfastcar.seasons.climate.field.ClimateSource;
+import io.github.superveryfastcar.seasons.climate.field.ClimateTile;
+import io.github.superveryfastcar.seasons.api.PlaceYears;
+import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
 import io.github.superveryfastcar.seasons.climate.field.TestClimateSource;
 import java.util.ArrayList;
 import java.util.List;
@@ -119,6 +124,76 @@ public final class ByPositionGameTests {
                 coldChunk, mildChunk, box));
     }
 
+    /**
+     * In a player's game the climate of a place comes from the server in
+     * tiles, and may come late: until then the place goes by its biome.
+     * The leaf look ({@link LeafLook}) keeps what it worked out in
+     * memories, for a whole step of the leaf clock; when a tile comes, the
+     * places in it must be worked out again at once, with the same clock
+     * (Seasons draws those chunks again).
+     *
+     * <p>Played on the server with the years of a player's game
+     * ({@code PlaceYears.of(..., true)} and Seasons' field for the player's
+     * game). A leaf block in plains, in a cold climate, on a day the cold
+     * place is bare and plains by their biome are in full leaf: in full
+     * leaf before the tile, not after it.</p>
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_by_position")
+    public static void theLookTakesALateClimate(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        CalendarRules rules = Calendar.of(level.getServer()).rules();
+        SeasonSettings settings = LeafCalendar.serverSettings();
+        var registry = level.registryAccess().registryOrThrow(Registries.BIOME);
+        Biome plains = registry.getOrThrow(Biomes.PLAINS);
+        BlockPos spot = helper.absolutePos(new BlockPos(2, 2, 2));
+        BareBranchGameTests.fillBiome(level, (spot.getX() - 2) + " " + (spot.getY() - 2) + " " + (spot.getZ() - 2) + " "
+                + (spot.getX() + 2) + " " + (spot.getY() + 2) + " " + (spot.getZ() + 2), "minecraft:plains");
+        Block leaf = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
+        BlockState leafState = leaf.defaultBlockState().setValue(LeavesBlock.DISTANCE, 3);
+        // The same cold climate everywhere: mean 0 °C, swing 11 °C.
+        ClimateSource coldEverywhere = (x, z, out) -> {
+            out[0] = 0.0F;
+            out[1] = SWING;
+            out[2] = 600.0F;
+            return true;
+        };
+        ClimateTile tile = ClimateTile.build(coldEverywhere, spot.getX() >> ClimateTile.BLOCK_SHIFT, spot.getZ() >> ClimateTile.BLOCK_SHIFT);
+        check(SeasonClimate.field(true) == null, "the server has no field for a player's game of its own");
+        PlaceYears playersYears = PlaceYears.of(SeasonClimate.localYears(false), true);
+        LeafYears years = LeafYears.forTests(settings, rules, playersYears, registry);
+        try {
+            // The day, found with the tile in place.
+            SeasonClimate.setClientByPosition(true);
+            SeasonClimate.field(true).put(tile);
+            LeafClock clock = null;
+            for (long step = 0; step < LeafCalendarGameTests.stepsPerYear(settings, rules) && clock == null; step++) {
+                LeafClock maybe = LeafClock.of(years, step);
+                LeafMoment there = maybe.moment(plains, spot.getX(), spot.getZ());
+                LeafMoment byBiome = maybe.moment(plains);
+                if (there != null && there.bare() && !there.changing() && byBiome != null && byBiome.full() && !byBiome.changing()) {
+                    clock = maybe;
+                }
+            }
+            check(clock != null, "there is a day on which the cold place is bare and plains by their biome in full leaf");
+
+            // A player's game that has not got the tile yet: a new, empty field.
+            SeasonClimate.setClientByPosition(false);
+            SeasonClimate.setClientByPosition(true);
+            long stampBefore = years.placesStamp();
+            LeafLook look = LeafLook.forThread();
+            LeafStage before = look.stage(clock, level, leafState, spot.getX(), spot.getY(), spot.getZ());
+            check(before == LeafStage.FULL, "without the tile the leaf goes by plains, in full leaf: " + before);
+
+            SeasonClimate.field(true).put(tile);
+            check(years.placesStamp() != stampBefore, "the tile changes the places stamp");
+            LeafStage after = look.stage(clock, level, leafState, spot.getX(), spot.getY(), spot.getZ());
+            check(after != LeafStage.FULL, "with the tile, and the same clock, the leaf goes by its cold place: " + after);
+        } finally {
+            SeasonClimate.setClientByPosition(false);
+        }
+        helper.succeed();
+    }
+
     /** The checks of {@link #leavesFollowThePlace}, once both chunks are in the walker's reach. */
     private static void checkBothPlaces(ServerLevel level, GameTestHelper helper, ServerCalendar calendar, CalendarRules rules,
                                         SeasonSettings settings, long today, int year, Biome plains, BlockPos cold, BlockPos mild,
@@ -130,6 +205,7 @@ public final class ByPositionGameTests {
         BlockState bareState = Twins.swap(leafState, bare);
 
         ClimateField before = SeasonClimate.field(false);
+        String[] desertBox = {null};
         TestClimateSource.INSTANCE.add(box);
         SeasonClimate.setServerField(new ClimateField(TestClimateSource.INSTANCE));
         try {
@@ -147,8 +223,14 @@ public final class ByPositionGameTests {
                     "all blocks of a chunk share their place's year");
             check(years.at(plains, nowhere.getX(), nowhere.getZ()) == years.of(plains),
                     "a place in no box keeps the year of its biome");
+            Biome snowy = level.registryAccess().registryOrThrow(Registries.BIOME).getOrThrow(Biomes.SNOWY_PLAINS);
+            Biome desert = level.registryAccess().registryOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT);
+            check(years.at(snowy, mild.getX(), mild.getZ()) == years.of(snowy) && years.of(snowy) != null,
+                    "snowy plains in the mild place keep their own year: snowy biomes stay frozen");
+            check(years.at(desert, cold.getX(), cold.getZ()) == null, "a desert in the cold place has no winter and no leaf year");
 
-            // The days on which the cold place is bare and the mild one in full leaf, neither of them changing;
+            // The days on which the cold place is bare and the mild one in full leaf, neither of them changing,
+            // and plains by their biome alone in full leaf (so that going by the biome would be caught);
             // the middle one of them, so that the hour of the day cannot matter.
             List<Object[]> days = new ArrayList<>();
             for (Season season : new Season[] {Season.AUTUMN, Season.WINTER, Season.SPRING}) {
@@ -156,7 +238,9 @@ public final class ByPositionGameTests {
                     LeafClock maybe = LeafClock.of(years, LeafCalendarGameTests.stepOn(settings, rules, season, d));
                     LeafMoment there = maybe.moment(plains, cold.getX(), cold.getZ());
                     LeafMoment here = maybe.moment(plains, mild.getX(), mild.getZ());
-                    if (there != null && there.bare() && !there.changing() && (here == null || here.full() && !here.changing())) {
+                    LeafMoment byBiome = maybe.moment(plains);
+                    if (there != null && there.bare() && !there.changing() && (here == null || here.full() && !here.changing())
+                            && byBiome != null && byBiome.full() && !byBiome.changing()) {
                         days.add(new Object[] {season, d, maybe});
                     }
                 }
@@ -170,6 +254,16 @@ public final class ByPositionGameTests {
             check(!clock.allFull(), "a clock by position never says that every place is in full leaf");
             check(clock.moment(plains, nowhere.getX(), nowhere.getZ()) == clock.moment(plains),
                     "a place in no box stands where its biome stands");
+            check(clock.moment(snowy, mild.getX(), mild.getZ()).bare(), "snowy plains in the mild place are bare");
+            check(clock.moment(desert, cold.getX(), cold.getZ()) == null, "a desert in the cold place has no winter");
+
+            // A corner of desert in the cold place's section, away from the leaf: the section then holds two
+            // biomes, and the walker must look at its blocks one by one (its "mixed" way), still by the place.
+            BlockPos corner = new BlockPos((cold.getX() & 15) < 8 ? coldChunk.getMaxBlockX() - 3 : coldChunk.getMinBlockX(),
+                    cold.getY(), (cold.getZ() & 15) < 8 ? coldChunk.getMaxBlockZ() - 3 : coldChunk.getMinBlockZ());
+            desertBox[0] = corner.getX() + " " + cold.getY() + " " + corner.getZ() + " " + (corner.getX() + 3) + " " + cold.getY() + " "
+                    + (corner.getZ() + 3);
+            BareBranchGameTests.fillBiome(level, desertBox[0], "minecraft:desert");
 
             // The walker, by whole sections.
             level.setBlock(cold, leafState, 2 | 16);
@@ -199,6 +293,9 @@ public final class ByPositionGameTests {
             LeafWalker.setSettings(DynamicLeavesConfig.walkSettings());
             SeasonClimate.setServerField(before);
             TestClimateSource.INSTANCE.remove(box);
+            if (desertBox[0] != null) {
+                BareBranchGameTests.fillBiome(level, desertBox[0], "minecraft:plains");
+            }
             level.setChunkForced(coldChunk.x, coldChunk.z, false);
             level.setChunkForced(mildChunk.x, mildChunk.z, false);
             calendar.setEpochDay(today);
