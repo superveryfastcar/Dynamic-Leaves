@@ -6,7 +6,12 @@ import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.client.ClientLeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
+import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,10 +32,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
@@ -108,6 +116,66 @@ public final class LeafModels {
     /** The settings to draw by right now, with their running number. */
     static Active active() {
         return current;
+    }
+
+    /**
+     * Whether a leaf block of Dynamic Trees is drawn smaller than a whole
+     * block right now: as a box of leaves, or without leaves. The rule
+     * behind {@link LeafShade}; called from the threads that build the
+     * landscape, many times per block.
+     *
+     * <p>In summer (and without a leaf calendar) the answer is "no" at
+     * once. Otherwise the spot's stage is read the same way the models
+     * read it ({@link LeafLook#stage}), which remembers its answers per
+     * thread.</p>
+     *
+     * @param level the blocks as the part of the game that draws sees them
+     */
+    public static boolean drawnSmaller(BlockState state, BlockGetter level, BlockPos pos) {
+        LeafClock clock = ClientLeafClock.clock();
+        if (clock == null || clock.allFull()) {
+            return false;
+        }
+        // A chunk being built knows its blocks but not its biomes; those are read from the player's world.
+        LevelReader biomes = level instanceof LevelReader world ? world : ClientLeafClock.biomes();
+        LeafStage stage = LeafLook.forThread().stage(clock, biomes, state, pos.getX(), pos.getY(), pos.getZ());
+        if (stage == LeafStage.FULL) {
+            return false;
+        }
+        // A stage whose size is set to a whole block is drawn by the game's own model.
+        return stage.leafless() || ShapeRules.stageSize(current.settings(), stage) < ShapeRules.WHOLE_BLOCK;
+    }
+
+    /** How many ticks after the first smaller leaf was drawn the soft shadow patch is looked for: 10 seconds. */
+    private static final int SHADE_CHECK_TICKS = 200;
+
+    /** Ticks since the first smaller leaf was drawn, or -1 once the look is done. Only the game's main thread. */
+    private static int shadeCheckTicks;
+
+    /**
+     * Says in the log, once, if the patch that shades the faces of smaller
+     * leaves like a whole block's is not in place (the game's own drawing
+     * or Sodium's changed, see {@link LeafShade}). The patches are
+     * optional and cannot be looked for at start
+     * ({@code DynamicLeavesMixinPlugin}), so this looks while the game
+     * runs: the drawing code asks {@link LeafShade#shadedLikeWhole} within
+     * moments of drawing a smaller leaf, so ten seconds after the first one
+     * was drawn it has asked, or the patch is missing. Runs every tick
+     * until then, on the game's main thread.
+     *
+     * @param event the tick (unused)
+     */
+    public static void checkShadePatch(ClientTickEvent.Post event) {
+        if (shadeCheckTicks < 0 || !LeafShade.anySmallerDrawn()) {
+            return;
+        }
+        if (LeafShade.patchAsked()) {
+            shadeCheckTicks = -1;
+        } else if (++shadeCheckTicks >= SHADE_CHECK_TICKS) {
+            shadeCheckTicks = -1;
+            DynamicLeaves.LOGGER.warn("Dynamic Leaves could not patch how the faces of smaller leaves are shaded (the drawing code of the"
+                    + " game or of Sodium changed): smaller leaves are shaded darker than the whole leaf blocks next to them.");
+        }
     }
 
     /** Has every chunk on screen built again, on the game's main thread. */

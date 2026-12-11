@@ -65,9 +65,21 @@ these rules (2026-12-10 and 2026-12-11), which this version follows:
 - **Small leaf spots connect.** A smaller leaf spot reaches the side of its
   block wherever a neighbor gives it something to lean on (a leaf block with
   leaves, a branch, a full block, snow on top), so small spots side by side
-  are one shape. Its faces in the sides of its block take the game's soft
-  shadows, as a whole block's do, so that the dark between leaves is the same
-  as in any crown.
+  are one shape.
+- **Smaller leaves take the same soft shadows as whole leaf blocks**
+  (coolcritter22, 2026-12-11: "we still have the weird brightness
+  differences", "do they not receive shadow information the same way??").
+  They did not: a leaf block of Dynamic Trees darkens the faces around it
+  like a block that fills its place even while it is drawn smaller, which
+  drew thin dark lines on the leaf blocks next to a small box; and the game
+  shades a face inside a block as if it lay at the bottom of a hole, so the
+  box faces were first near black and then, with their soft shadows switched
+  off, lighter and flatter than the whole blocks around them. Now a leaf
+  block that is drawn smaller lets light by, and every face of a leaf box is
+  shaded exactly like the face of a whole block on that side, in the game's
+  own drawing and in Sodium. Three small patches do it (see the README under
+  "Other mods" and "Things that are easy to get wrong"); each is left out
+  with a line in the log if the code it patches changes.
 - **Leaves are never smaller than half a block** ("the super small ones
   should probably only be reserved for buds"). The sizes of the leaf spots
   are 8 to 14 pixels; the defaults are 14, 12 and 8 in autumn and 8 and 12 in

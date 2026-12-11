@@ -1110,8 +1110,12 @@ look test scripts of the rework are in the modpack's project files
 block in full leaf, and `LeafModel` hands it to the wrapped model. Any smaller
 leaf spot is one leaf box (`Recipe.box`), joined on covered sides, wood sides
 and the top under snow, laid out by `ShapeRules.boxBounds`; its faces show the
-picture where a whole block shows it, a face in the side of the block takes
-soft shadows and a drawn-back one does not. Drawn-back faces sit an eighth of a
+picture where a whole block shows it, and all six take soft shadows like a
+whole block's faces (`shape.LeafShade`: `LeafModels.drawnSmaller` behind
+`DynamicLeavesBlockMixin.getShadeBrightness`, and "shaded like a block one
+cannot walk into" through `ModelBlockRendererMixin` and
+`SodiumLightDataMixin`; decided after coolcritter22's "we still have the weird
+brightness differences" of 2026-12-11). Drawn-back faces sit an eighth of a
 pixel in (`ShapeRules.DRAWN_BACK`), off the quarter pixels of the mini branch,
 which stands inside the box under the last and first leaves. `LeafClock.spot`
 goes shell by shell without overlap; the innermost shell takes `innerShare`

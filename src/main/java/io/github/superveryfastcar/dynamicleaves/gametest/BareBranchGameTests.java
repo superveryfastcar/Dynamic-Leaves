@@ -26,6 +26,7 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.WinterTwigs;
 import io.github.superveryfastcar.dynamicleaves.shape.Surround;
@@ -442,6 +443,41 @@ public final class BareBranchGameTests {
         Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
         check(oak != null && oak.isValidLeafBlock(Twins.bareOf(block("dynamictrees:oak_leaves"))), "the oak takes bare oak blocks for its own");
         DynamicLeaves.LOGGER.info("Dynamic Leaves test: {} pairs of a leaf block and a bare block", pairs);
+        helper.succeed();
+    }
+
+    /**
+     * Soft shadows (0.9.0): a leaf block of Dynamic Trees that is drawn
+     * smaller than a whole block lets light by, so it no longer darkens
+     * the faces around it ({@link LeafShade}, through the patch into
+     * Dynamic Trees); and the faces drawn inside our leaf blocks are
+     * shaded like the faces of whole blocks. How a block is drawn is only
+     * known to a game with a screen, so the test stands in for it with a
+     * rule of its own.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_rules")
+    public static void smallLeavesLetLightBy(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos small = helper.absolutePos(new BlockPos(1, 2, 1));
+        BlockPos whole = small.above(2);
+        BlockState oak = block("dynamictrees:oak_leaves").defaultBlockState();
+        check(oak.getBlock() instanceof DynamicLeavesBlock, "oak leaves are a leaf block of Dynamic Trees");
+        LeafShade.Rule before = LeafShade.setRule(null);
+        try {
+            check(!LeafShade.letsLightBy(oak, level, small) && oak.getShadeBrightness(level, small) == 0.2F,
+                    "without a rule (a server without a screen) Dynamic Trees answers as always");
+            LeafShade.setRule((state, blocks, pos) -> pos.equals(small));
+            check(oak.getShadeBrightness(level, small) == 1.0F, "a leaf block that is drawn smaller lets light by");
+            check(oak.getShadeBrightness(level, whole) == 0.2F, "a whole leaf block still darkens the faces around it");
+        } finally {
+            LeafShade.setRule(before);
+        }
+        BlockState bare = block("dynamicleaves:bare_oak_leaves").defaultBlockState();
+        check(LeafShade.shadedLikeWhole(oak) && LeafShade.shadedLikeWhole(bare),
+                "faces inside a leaf block of Dynamic Trees and inside a bare block are shaded like a whole block's");
+        check(!LeafShade.shadedLikeWhole(Blocks.OAK_LEAVES.defaultBlockState()) && !LeafShade.shadedLikeWhole(Blocks.STONE_SLAB.defaultBlockState())
+                        && !LeafShade.shadedLikeWhole(Blocks.AIR.defaultBlockState()),
+                "no other block is touched");
         helper.succeed();
     }
 

@@ -4,6 +4,7 @@ import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.client.ClientLeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.MiniBranch;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
@@ -280,6 +281,7 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
             if (built == null) {
                 built = make(recipe);
                 table.put(recipe, built);
+                LeafShade.smallerDrawn();
             }
             return built;
         }

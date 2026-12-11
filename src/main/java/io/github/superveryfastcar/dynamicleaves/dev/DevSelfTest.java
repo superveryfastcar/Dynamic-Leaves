@@ -19,6 +19,7 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYear;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.WinterTwigs;
@@ -961,6 +962,7 @@ public final class DevSelfTest {
         BitSet wrongBlock = new BitSet();
         long lightAtLeaves = 0;
         int darkestBare = 15;
+        int shadeWrong = 0;
         List<BlockPos> spots = new ArrayList<>();
         List<BlockState> held = new ArrayList<>();
         for (BlockPos pos : BlockPos.betweenClosed(OAK_FROM, OAK_TO)) {
@@ -984,6 +986,8 @@ public final class DevSelfTest {
             }
             stages[stage.ordinal()]++;
             boolean isBare = state.getBlock() instanceof BareLeavesBlock;
+            // Soft shadows: only a spot that is drawn as a whole leaf block darkens the faces around it.
+            shadeWrong += state.getShadeBrightness(level, pos) == (isBare || recipe != Recipe.NONE ? 1.0F : 0.2F) ? 0 : 1;
             bareBlocks += isBare ? 1 : 0;
             wrongBlock.set(spots.size() - 1, isBare != stage.bareBlock());
             int sky = level.getBrightness(LightLayer.SKY, pos);
@@ -1080,6 +1084,10 @@ public final class DevSelfTest {
         expect(name + ": the player's game holds the same block as the server at every spot (" + otherBlock + " differ)", otherBlock == 0);
         expect(name + ": the player's game was told every spot's supply number (" + otherNumber + " of " + oakLeaves + " differ)", otherNumber == 0);
         expect(name + ": every spot of the big oak holds the block its stage asks for (" + wrong + " do not)", wrong == 0);
+        expect(name + ": exactly the spots drawn as whole leaf blocks darken the faces around them (" + shadeWrong + " wrong)", shadeWrong == 0);
+        if (ours > 0) {
+            expect(name + ": the drawing code asks how the faces inside our leaf blocks are shaded (the patch is in place)", LeafShade.patchAsked());
+        }
         switch (time) {
             case FULL -> expect(name + ": in full leaf most of the ground under the crowns is in shade (" + shaded + " of " + ground + " columns)",
                     bareBlocks == 0 && shaded * 2 >= ground);

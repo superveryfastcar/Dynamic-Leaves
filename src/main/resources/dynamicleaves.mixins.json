@@ -8,6 +8,10 @@
     "BlockStateBaseMixin",
     "DynamicLeavesBlockMixin"
   ],
+  "client": [
+    "ModelBlockRendererMixin",
+    "SodiumLightDataMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }
