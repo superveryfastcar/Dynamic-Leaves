@@ -57,13 +57,20 @@ import net.minecraft.core.Direction;
  * ways: it is the link of a chain that the "more twigs" setting asks for.
  *
  * <h2>Never in the same plane as a leaf</h2>
- * A leaf spot with a mini branch can carry a small cube of leaves at the
- * same time (the last leaves of autumn, the buds and first leaves of
- * spring). Two faces that lie in the same plane flicker. The cubes have
- * their faces on whole and half pixels, so everything here that could meet
- * one (how long the twigs are and how high up they leave the main twig)
- * sits a quarter of a pixel off. Nobody can see a quarter of a pixel, and
- * no two faces ever share a plane.
+ * A leaf spot with a mini branch can carry leaves at the same time: the
+ * box of the last leaves of autumn and of the first of spring, and the
+ * bud before them. Two faces that lie in the same plane flicker.
+ * <ul>
+ *   <li>A bud has its faces on whole and half pixels, so everything here
+ *       that could meet one (how long the twigs are and how high up they
+ *       leave the main twig) sits a quarter of a pixel off.</li>
+ *   <li>Every face of a mini branch lies on a quarter pixel. A leaf box
+ *       has its faces in the sides of the block, or an eighth of a pixel
+ *       in from a whole pixel ({@link ShapeRules#DRAWN_BACK}), so the two
+ *       never meet either, whichever way the mini branch is turned.</li>
+ * </ul>
+ * Nobody can see a quarter or an eighth of a pixel, and no two faces ever
+ * share a plane.
  */
 public final class MiniBranch {
 
@@ -101,9 +108,6 @@ public final class MiniBranch {
      * stand, and leaving it out saves three faces on every mini branch.
      */
     public static final int FORK_FACES = 4;
-
-    /** How many faces a main twig is drawn from when its far end is hidden in a clump of leaves. */
-    public static final int BARE_STEM_FACES = 4;
 
     /**
      * One box of a mini branch.
@@ -187,7 +191,6 @@ public final class MiniBranch {
     };
 
     private static final int ALL_BUT_DOWN = 0x3F & ~(1 << Direction.DOWN.ordinal());
-    private static final int SIDES_ONLY = ALL_BUT_DOWN & ~(1 << Direction.UP.ordinal());
 
     /** The four long sides of a thinner twig that points along x, and of one that points along z. */
     private static final int ALONG_X = 0x3F & ~(1 << Direction.WEST.ordinal() | 1 << Direction.EAST.ordinal());
@@ -251,8 +254,8 @@ public final class MiniBranch {
     }
 
     /**
-     * Where the far face of a small cube of leaves lies that sits on a
-     * mini branch (the last leaves, the buds, the first leaves): one pixel
+     * Where the far face of the bud lies that sits on a mini branch in
+     * the days before the first leaves of spring: one pixel
      * past the end of the main twig, on a whole pixel, and never outside
      * the block. The cube then holds the end of the main twig like a spray
      * of leaves at the end of a twig.
@@ -303,19 +306,6 @@ public final class MiniBranch {
             boxes.add(fork(7.0F, 9.0F, low, set[at] + OFF, set[at + 1] + turn & 3, set[at + 2] + OFF, 1 + i));
         }
         return boxes;
-    }
-
-    /**
-     * The main twig alone, for a leaf spot that is drawn as a clump of
-     * leaves at the far end of the block: a plain stick from the wood
-     * into the clump. Its far end is inside the clump and is not drawn.
-     *
-     * @param base   where it starts ({@link #FLUSH} or {@link #REACH})
-     * @param length how far from the block's side it ends, in pixels
-     */
-    public static Box stem(int base, float length) {
-        float from = base == REACH ? -REACH_BACK : 0.0F;
-        return new Box(7.0F, from, 7.0F, 9.0F, length, 9.0F, SIDES_ONLY, 1, 0);
     }
 
     /**

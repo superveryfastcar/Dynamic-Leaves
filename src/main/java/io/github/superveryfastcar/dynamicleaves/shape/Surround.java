@@ -26,38 +26,24 @@ import net.minecraft.world.level.block.state.BlockState;
  *       block that sits deeper in the crown), packed the same way;</li>
  *   <li>bit 12: something that is not a leaf and not a full block rests on
  *       top, for example a layer of snow;</li>
- *   <li>bit 13: the block is sheltered: each of its six neighbors is a
- *       leaf block or a full, solid block, so it sits inside its crown
- *       whatever the season;</li>
  *   <li>bit 14: the branch that touches the block has wood right at the
  *       block's side ({@link #woodReaches});</li>
  *   <li>bit 15: the leaf block toward the heart has no leaves to speak of
  *       at the moment ({@link #heartBare});</li>
  *   <li>bits 16 to 21: the sides on which a branch touches the block, one
- *       bit per direction ({@link #woodSides});</li>
- *   <li>bits 22 to 27: the sides on which a leaf block in full leaf stands,
- *       one bit per direction ({@link #fullLeafSides});</li>
- *   <li>bits 28 to 30: how the block is held in its crown, whatever the
- *       season ({@link #hold}).</li>
+ *       bit per direction ({@link #woodSides}).</li>
  * </ul>
  *
  * <h2>Open and covered</h2>
  * A side is covered when the neighbor there is a leaf block that carries
- * leaves or a full, solid block. A whole leaf block draws no face toward
- * a covered side. Every other side is open.
+ * leaves or a full, solid block. Every other side is open. A leaf spot
+ * drawn smaller than a block reaches the side of its block on every
+ * covered side, and on a side a branch touches ({@link Recipe}).
  *
  * <p>While leaves fall or come back, a neighboring leaf block may carry
  * fewer leaves or none. The caller then passes a {@link LeafCover} that
  * knows the neighbor's look, and a side toward a leaf block without leaves
  * counts as open.</p>
- *
- * <p>A neighbor that carries leaves may still be drawn smaller than a
- * whole block: one that is losing its leaves or growing them, and a tip of
- * the crown ({@link #hold}). Such a neighbor does not hide the whole side.
- * That is settled from its side: a leaf spot drawn smaller than a block
- * also draws the faces of the whole leaf blocks it leans on
- * ({@link Recipe}), so a whole block never has to ask how large its
- * neighbors are.</p>
  *
  * <h2>Deeper in the crown</h2>
  * Dynamic Trees keeps for every leaf block how well it is supplied from
@@ -73,20 +59,17 @@ public final class Surround {
     private static final int WOOD_SHIFT = 6;
     private static final int HEART_SHIFT = 9;
     private static final int LOADED_BIT = 1 << 12;
-    private static final int SHELTERED_BIT = 1 << 13;
     private static final int REACHES_BIT = 1 << 14;
     private static final int HEART_BARE_BIT = 1 << 15;
     private static final int WOOD_SIDES_SHIFT = 16;
-    private static final int FULL_LEAF_SHIFT = 22;
-    private static final int HOLD_SHIFT = 28;
 
-    /** A neighboring leaf block hides what lies behind it: it is in full leaf or nearly so. */
+    /** A neighboring leaf block is in full leaf. */
     public static final int COVERS = 2;
 
-    /** A neighboring leaf block has a good part of its leaves, but can be seen through. */
+    /** A neighboring leaf block has some of its leaves: it is drawn smaller than a block. */
     public static final int LEAVES = 1;
 
-    /** A neighboring leaf block has no leaves to speak of: none, buds, or a last or first few. */
+    /** A neighboring leaf block has no leaves: it is bare, or has buds. */
     public static final int NOTHING = 0;
 
     /** The radius, in pixels, from which a branch of Dynamic Trees fills its whole block. */
@@ -108,7 +91,8 @@ public final class Surround {
          * @param z     its position
          * @return {@link #COVERS} if it is in full leaf, {@link #LEAVES}
          *         if it carries fewer leaves, and {@link #NOTHING} if it
-         *         has none
+         *         has none. The first two both cover the side between
+         *         the two blocks.
          */
         int leaves(BlockState state, int x, int y, int z);
     }
@@ -166,13 +150,8 @@ public final class Surround {
         int open = 0;
         int wood = 0;
         int woodSides = 0;
-        int fullLeaf = 0;
         int heart = 0;
-        // For hold(): how many sides a leaf block or a full block stands on, and whether the block can be a tip at all.
-        int held = 0;
-        boolean tip = true;
         boolean loaded = false;
-        boolean sheltered = true;
         boolean reaches = false;
         boolean heartBare = false;
         for (Direction direction : DIRECTIONS) {
@@ -182,15 +161,7 @@ public final class Surround {
             if (other.getBlock() instanceof LeavesBlock) {
                 int there = cover == null ? COVERS : cover.leaves(other, near.getX(), near.getY(), near.getZ());
                 covered = there != NOTHING;
-                if (there == COVERS) {
-                    fullLeaf |= 1 << direction.ordinal();
-                }
-                held++;
                 int depth = depth(other);
-                if (depth < ownDepth) {
-                    // A leaf block further out hangs on to this one.
-                    tip = false;
-                }
                 if (depth > deepest) {
                     deepest = depth;
                     heart = 1 + direction.ordinal();
@@ -198,10 +169,7 @@ public final class Surround {
                 }
             } else {
                 covered = other.isSolidRender(level, near);
-                sheltered &= covered;
-                if (covered) {
-                    held++;
-                } else if (TreeHelper.isBranch(other)) {
+                if (!covered && TreeHelper.isBranch(other)) {
                     woodSides |= 1 << direction.ordinal();
                     if (wood == 0) {
                         wood = 1 + direction.ordinal();
@@ -216,55 +184,9 @@ public final class Surround {
                 open |= 1 << direction.ordinal();
             }
         }
-        int hold = tip && !loaded && (held != 0 || woodSides != 0) ? 1 + held : 0;
-        return open | wood << WOOD_SHIFT | heart << HEART_SHIFT | (loaded ? LOADED_BIT : 0) | (sheltered ? SHELTERED_BIT : 0)
+        return open | wood << WOOD_SHIFT | heart << HEART_SHIFT | (loaded ? LOADED_BIT : 0)
                 | (reaches ? REACHES_BIT : 0) | (heartBare ? HEART_BARE_BIT : 0)
-                | woodSides << WOOD_SIDES_SHIFT | fullLeaf << FULL_LEAF_SHIFT | hold << HOLD_SHIFT;
-    }
-
-    /**
-     * How a leaf block is held in its crown, whatever the season: the
-     * answer {@link #read} packs for the block itself ({@link #hold(int)}),
-     * worked out for a neighbor of the block that is being read. A leaf
-     * spot that is drawn smaller than a block asks this about each whole
-     * neighbor it leans on, to learn whether that neighbor is drawn as a
-     * whole block or as a small tip like itself.
-     *
-     * <p>Only blocks are looked at, not their leaves: a leaf block counts
-     * the same in summer and in winter. So a tip of the crown is the same
-     * tip all year, and the answer for a block is the same whoever asks.</p>
-     *
-     * @param level the blocks around
-     * @param pos   the leaf block asked about
-     * @param state its state
-     * @param near  a position holder to work with; what it held is lost.
-     *              It must not be the object passed as {@code pos}.
-     * @return 0 if the block is never drawn smaller than a whole block
-     *         while in full leaf; else 1 plus the number of its sides on
-     *         which a leaf block or a full block stands
-     */
-    public static int hold(BlockGetter level, BlockPos pos, BlockState state, BlockPos.MutableBlockPos near) {
-        int ownDepth = depth(state);
-        int held = 0;
-        boolean wood = false;
-        for (Direction direction : DIRECTIONS) {
-            near.setWithOffset(pos, direction);
-            BlockState other = level.getBlockState(near);
-            if (other.getBlock() instanceof LeavesBlock) {
-                if (depth(other) < ownDepth) {
-                    return 0;
-                }
-                held++;
-            } else if (other.isSolidRender(level, near)) {
-                held++;
-            } else if (direction == Direction.UP && !other.isAir()) {
-                // Something rests on top (see loaded).
-                return 0;
-            } else if (TreeHelper.isBranch(other)) {
-                wood = true;
-            }
-        }
-        return held != 0 || wood ? 1 + held : 0;
+                | woodSides << WOOD_SIDES_SHIFT;
     }
 
     /**
@@ -328,25 +250,6 @@ public final class Surround {
      */
     public static int heartBare(int surround, boolean bare) {
         return bare ? surround | HEART_BARE_BIT : surround & ~HEART_BARE_BIT;
-    }
-
-    /**
-     * The same surroundings, marked as sheltered: every neighbor is a leaf
-     * block or a full block. For tests.
-     */
-    public static int sheltered(int surround, boolean sheltered) {
-        return sheltered ? surround | SHELTERED_BIT : surround & ~SHELTERED_BIT;
-    }
-
-    /**
-     * Whether the block sits inside its crown: each of its six neighbors
-     * is a leaf block or a full, solid block. In full leaf such a block is
-     * buried and shows nothing. While leaves fall or come back it can be
-     * seen through its neighbors, but only from afar and in part, so it is
-     * drawn from fewer pieces.
-     */
-    public static boolean sheltered(int surround) {
-        return (surround & SHELTERED_BIT) != 0;
     }
 
     /** The open sides, one bit per direction. */
@@ -415,40 +318,6 @@ public final class Surround {
     /** The sides on which a branch of the tree touches the block, one bit per direction. */
     public static int woodSides(int surround) {
         return surround >> WOOD_SIDES_SHIFT & OPEN_MASK;
-    }
-
-    /**
-     * The sides on which a leaf block in full leaf stands, one bit per
-     * direction. Such a neighbor is drawn as a whole block unless it is a
-     * small tip of the crown ({@link #hold(BlockGetter, BlockPos, BlockState, BlockPos.MutableBlockPos)}).
-     */
-    public static int fullLeafSides(int surround) {
-        return surround >> FULL_LEAF_SHIFT & OPEN_MASK;
-    }
-
-    /**
-     * How the block is held in its crown, whatever the season. The shapes
-     * that draw the tips of a crown smaller ({@link ShapeRules#grownSize})
-     * go by this number.
-     *
-     * <p>0: the block is never drawn smaller than a whole block while in
-     * full leaf. That is so when a leaf block further out hangs on to it
-     * (one with a lower supply number of Dynamic Trees, {@link #depth}):
-     * a leaf block must never be smaller than one further out. It is also
-     * so when something rests on top (a layer of snow), and when the block
-     * touches nothing at all.</p>
-     *
-     * <p>Otherwise 1 plus the number of its sides on which a leaf block
-     * (with or without leaves) or a full, solid block stands: 1 for a
-     * block that only touches a branch, 7 for one that is buried.</p>
-     */
-    public static int hold(int surround) {
-        return surround >> HOLD_SHIFT & 7;
-    }
-
-    /** The same surroundings with another answer to {@link #hold(int)}. For tests. */
-    public static int withHold(int surround, int hold) {
-        return surround & ~(7 << HOLD_SHIFT) | (hold & 7) << HOLD_SHIFT;
     }
 
     /** The same surroundings with other {@link #woodSides}. For tests. */

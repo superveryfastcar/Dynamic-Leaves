@@ -51,9 +51,9 @@ public enum LeafStage {
     }
 
     /**
-     * Whether a leaf spot at this stage has all its leaves and so, unless
-     * it is a small tip of its crown, fills its whole block: only in full
-     * leaf. At every other stage it is drawn smaller, if at all.
+     * Whether a leaf spot at this stage has all its leaves and so is the
+     * game's own whole leaf block: only in full leaf. At every other stage
+     * it is drawn smaller, if at all.
      */
     public boolean covers() {
         return this == FULL;

@@ -26,8 +26,8 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
+import io.github.superveryfastcar.dynamicleaves.shape.WinterTwigs;
 import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.world.LeafDistanceSync;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
@@ -1295,10 +1295,9 @@ public final class BareBranchGameTests {
      * Checks that a crown changed over a good part of its window and not
      * in one go. The numbers are kept well below what the rule gives, so
      * that the test does not depend on where in the world the tree stands:
-     * the delay of a place and the scatter of a spot
-     * ({@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#shiftDays},
-     * {@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#depthWeight})
-     * make the exact numbers differ from plot to plot.
+     * the delay of a place
+     * ({@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#shiftDays})
+     * makes the exact numbers differ from plot to plot.
      */
     private static void gradual(Tree tree, int[] spread, int all, String what) {
         check(spread[STEPS] >= 4, "on the " + tree.species + " " + what + " a few at a time, not all at once: "
@@ -2044,17 +2043,17 @@ public final class BareBranchGameTests {
         Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
         try {
             List<BlockPos> spots = bySection(settle(tree).keySet());
-            for (ShapeSettings shape : List.of(ShapeSettings.DEFAULT, ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN))) {
+            for (ShapeSettings shape : List.of(ShapeSettings.DEFAULT, ShapeSettings.DEFAULT.withWinterTwigs(WinterTwigs.MORE))) {
                 // A new clock for the same step: the leaf model starts with empty memories.
                 LeafClock clock = LeafClock.of(years, summer.step());
                 long[] before = look.quietCounters();
                 for (BlockPos spot : spots) {
                     BlockState state = level.getBlockState(spot);
                     check(look.recipe(shape, clock, level, level, spot, state) == look.recipe(shape, null, null, level, spot, state),
-                            "in the summer of plains a leaf block is drawn as without a leaf calendar, at " + spot + ", " + shape.shape());
+                            "in the summer of plains a leaf block is drawn as without a leaf calendar, at " + spot + ", " + shape);
                 }
                 long[] after = look.quietCounters();
-                check(after[0] > before[0] && after[1] == before[1], "every section of the crown is quiet, " + shape.shape() + ": "
+                check(after[0] > before[0] && after[1] == before[1], "every section of the crown is quiet, " + shape + ": "
                         + (after[0] - before[0]) + " quiet, " + (after[1] - before[1]) + " not");
             }
 

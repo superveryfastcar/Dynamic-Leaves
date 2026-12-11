@@ -136,8 +136,7 @@ public final class DynamicLeavesConfig {
                 .defineInRange("deepest", standard.deepest(), SeasonSettings.MIN_DEEPEST, SeasonSettings.MAX_DEEPEST);
         KINDS = b.comment("The kinds of leaves that fall, one line each. All other leaves stay green.",
                           "A line is: the id of the leaf block, then the day its kind starts on: 0 for the kinds that start first, 1 for those that start a day later, and so on (up to " + (int) LeafSchedule.MAX_START_DAY + ").",
-                          "Leaves of other mods' Dynamic Trees addons can be added here.",
-                          "For their own pictures of thinned and young leaves, their texture must be listed in a resource pack (see the README).")
+                          "Leaves of other mods' Dynamic Trees addons can be added here.")
                 .defineListAllowEmpty("kinds", SeasonSettings.defaultKindLines(),
                         () -> "dynamictrees:oak_leaves, 0", SeasonSettings::isKindLine);
         b.pop();

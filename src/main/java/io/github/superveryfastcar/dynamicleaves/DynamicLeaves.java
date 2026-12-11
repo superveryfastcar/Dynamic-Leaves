@@ -36,16 +36,16 @@ import org.slf4j.Logger;
  * Entry point of the Dynamic Leaves mod.
  *
  * <h2>What the mod does</h2>
- * Dynamic Leaves is an addon for Dynamic Trees. It gives the leaves of those trees
- * depth: instead of one plain cube per leaf block, a crown is built from
- * outer leaf faces, leaf planes inside, round leaf "cards" that reach out
- * past the block, and small clumps of leaves on a twig at the tips. Which
- * of these a leaf block gets depends on where it sits in the crown.
+ * Dynamic Leaves is an addon for Dynamic Trees. It gives those trees a
+ * year: at the end of autumn the leaves fall, tree by tree, from the edge
+ * of each crown inward, and the leaf blocks shrink toward their branches;
+ * in winter the trees stand bare, with twigs; at the start of spring the
+ * twigs bud, and small leaves come out at the branches and grow outward.
  *
- * <p>It also gives those trees a year: at the end of autumn the leaves
- * thin out and fall, tree by tree and leaf block by leaf block; in winter
- * the trees stand bare, with twigs; at the start of spring the twigs bud,
- * and small leaves come out and grow.</p>
+ * <p>A leaf block in full leaf is the game's own and looks exactly as it
+ * does without this mod. Only a leaf spot with fewer leaves is drawn by
+ * the mod: smaller, as a box of the same leaves (coolcritter22's rules of
+ * 2026-12-10 and 2026-12-11, see {@code shape.ShapeRules}).</p>
  *
  * <h2>How it does it</h2>
  * What a leaf block shows is worked out from the date, the kind of tree
@@ -70,8 +70,7 @@ import org.slf4j.Logger;
  *       ({@code SeasonSettings}), and which stage a leaf spot is at
  *       ({@code LeafClock}).</li>
  *   <li>{@code shape} package: what the six neighbors of a leaf block are,
- *       which pieces a leaf block is drawn from at each stage, and the
- *       pixels of the leaf pictures.</li>
+ *       and which pieces a leaf spot is drawn from at each stage.</li>
  *   <li>{@code block} package: the bare block, and which leaf block it
  *       belongs to.</li>
  *   <li>{@code world} package: swaps leaf blocks and bare blocks on the
@@ -81,8 +80,6 @@ import org.slf4j.Logger;
  *   <li>{@code compat} package: the link to Distant Horizons.</li>
  *   <li>{@code client.model} package: turns the pieces into faces and
  *       hands them to the game.</li>
- *   <li>{@code client.sprite} package: makes the extra leaf pictures from
- *       whatever leaf textures the game has loaded.</li>
  *   <li>{@code client} package: the player's settings and the player's
  *       leaf clock.</li>
  *   <li>{@link DynamicLeavesConfig}: the world's settings.</li>

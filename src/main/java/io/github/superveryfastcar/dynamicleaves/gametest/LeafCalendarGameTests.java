@@ -4,8 +4,6 @@ import static io.github.superveryfastcar.dynamicleaves.gametest.DynamicLeavesGam
 
 import com.dtteam.dynamictrees.block.branch.BranchBlock;
 import com.dtteam.dynamictrees.block.leaves.DynamicLeavesBlock;
-import com.google.gson.JsonParser;
-import com.mojang.serialization.JsonOps;
 import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.calendar.api.Season;
 import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
@@ -15,14 +13,8 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
-import io.github.superveryfastcar.dynamicleaves.shape.CardPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafPictures;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafThinning;
 import io.github.superveryfastcar.dynamicleaves.shape.MiniBranch;
-import io.github.superveryfastcar.dynamicleaves.shape.PictureShares;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
@@ -32,12 +24,10 @@ import io.github.superveryfastcar.dynamicleaves.util.PosHash;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Random;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -237,12 +227,14 @@ public final class LeafCalendarGameTests {
     /**
      * Within one tree the spots go in order of their depth in the crown:
      * from the far edge inward in autumn, so that the last leaves hang on
-     * at the twigs, and from the twigs outward in spring.
+     * at the twigs, and from the twigs outward in spring. One shell of the
+     * crown changes after the other, and the innermost takes its share of
+     * the tree's days.
      */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void spotsGoInOrder(GameTestHelper helper) {
         // No delay by place, so that all made-up spots belong to "one tree".
-        SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 4, Map.of());
+        SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, SeasonSettings.DEFAULT_INNER_SHARE, 4, Map.of());
         long fallStart = stepOn(settings, YEAR, Season.WINTER, 0) - 28;
         LeafSchedule schedule = new LeafSchedule(0);
         // When, on average, the spots of each depth have lost all leaves, and when they are in full leaf again.
@@ -273,16 +265,48 @@ public final class LeafCalendarGameTests {
             check(bareAt[depth] + 0.5 < bareAt[depth + 1], "in autumn the far edge is bare first. " + what);
             check(fullAt[depth] > fullAt[depth + 1] + 0.5, "in spring the spots at the twigs are in leaf first. " + what);
         }
-        // With the order strictly by depth and no delay by place, spots of one depth change together.
-        SeasonSettings strict = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 4, Map.of());
-        for (long step = 0; step < stepsPerYear(strict, YEAR); step++) {
-            LeafClock clock = LeafClock.of(strict, YEAR, step);
+        // Without a delay by place, spots of one depth change together: the order is the depth and nothing else.
+        for (long step = 0; step < stepsPerYear(settings, YEAR); step++) {
+            LeafClock clock = LeafClock.of(settings, YEAR, step);
             LeafStage[] byDepth = new LeafStage[5];
             for (int number = 0; number < 200; number++) {
                 Spot spot = Spot.number(number);
                 LeafStage stage = spot.at(clock, OAK);
-                check(byDepth[spot.depth()] == null || byDepth[spot.depth()] == stage, "without scatter and delay, one depth is one stage, at step " + step);
+                check(byDepth[spot.depth()] == null || byDepth[spot.depth()] == stage, "without delay, one depth is one stage, at step " + step);
                 byDepth[spot.depth()] = stage;
+            }
+        }
+        // The shells take turns: never two of them in the middle of their change at once, and the
+        // innermost, which is most of a crown, takes its share of the tree's days (innerShare).
+        for (double share : new double[] {SeasonSettings.DEFAULT_INNER_SHARE, 0.25, SeasonSettings.MIN_INNER_SHARE, SeasonSettings.MAX_INNER_SHARE}) {
+            SeasonSettings shells = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 16, share, 4, Map.of());
+            for (boolean spring : new boolean[] {false, true}) {
+                long from = spring ? 0 : stepOn(shells, YEAR, Season.WINTER, 0) - 7 * shells.stepsPerDay();
+                int changing = 0;
+                int innerChanging = 0;
+                for (long step = from; step < from + 7 * shells.stepsPerDay(); step++) {
+                    LeafClock clock = LeafClock.of(shells, YEAR, step);
+                    int midway = 0;
+                    boolean inner = false;
+                    for (int depth = 1; depth <= shells.deepest(); depth++) {
+                        LeafStage stage = clock.stage(clock.calendarMoment(), OAK, 0, 0, 64, 0, depth);
+                        boolean between = spring ? stage == LeafStage.FIRST || stage == LeafStage.HALF
+                                : stage != LeafStage.FULL && stage != LeafStage.BARE;
+                        if (between) {
+                            midway++;
+                            inner |= depth == shells.deepest();
+                        }
+                    }
+                    String when = (spring ? "spring" : "autumn") + " step " + step + ", inner share " + share;
+                    check(midway <= 1, "one shell changes at a time, not " + midway + ": " + when);
+                    changing += midway;
+                    innerChanging += inner ? 1 : 0;
+                }
+                double innerPart = innerChanging / (double) Math.max(1, changing);
+                String turns = (spring ? "spring" : "autumn") + ": the innermost shell changes in " + innerChanging + " of " + changing
+                        + " steps, inner share " + share;
+                DynamicLeaves.LOGGER.info("Dynamic Leaves test: {}", turns);
+                check(changing > 20 && Math.abs(innerPart - share) < 0.1, "the innermost shell takes its share of the tree's days: " + turns);
             }
         }
         helper.succeed();
@@ -518,52 +542,48 @@ public final class LeafCalendarGameTests {
     // ------------------------------------------------------------------
 
     /**
-     * What a leaf block is drawn from at every stage, for every possible
+     * What a leaf spot is drawn from at every stage, for every possible
      * set of open sides, with and without wood (that comes to the block's
-     * side or does not), a heart side, snow on top and a mini branch, in
-     * every shape, at the lowest and the highest limit.
+     * side or does not), a heart side, snow on top and a mini branch: the
+     * game's own block in full leaf, a leaf box of the stage's size while
+     * there are leaves, and a mini branch, with a bud before the first
+     * leaves, while there are none.
      */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void piecesAtEveryStage(GameTestHelper helper) {
         ShapeSettings standard = ShapeSettings.DEFAULT;
-        for (LeafShape shape : LeafShape.values()) {
-            for (int limit : new int[] {ShapeSettings.MIN_FACES, ShapeSettings.MAX_FACES}) {
-                for (int fast = 0; fast < 2; fast++) {
-                    ShapeSettings settings = standard.withShape(shape).withMaxFaces(limit).withFastLeaves(fast == 1);
-                    for (int open = 0; open < 64; open++) {
-                        for (int wood = -1; wood < 6; wood++) {
-                            for (int heart = -1; heart < 6; heart += 3) {
-                                for (int loaded = 0; loaded < 2; loaded++) {
-                                    int around = Surround.of(open, wood < 0 ? null : DIRECTIONS[wood], heart < 0 ? null : DIRECTIONS[heart], loaded == 1);
-                                    for (int variant = 0; variant < Recipe.VARIANTS; variant += 5) {
-                                        checkPieces(settings, around, variant);
-                                        // Next to a branch whose wood comes right to the block's side.
-                                        if (wood >= 0) {
-                                            checkPieces(settings, Surround.woodReaches(around, true), variant);
-                                        }
-                                        // The leaf block it hangs on to has lost its leaves or does not have them yet.
-                                        if (heart >= 0) {
-                                            checkPieces(settings, Surround.heartBare(around, true), variant);
-                                        }
-                                        // Inside a crown: no branch touches, nothing but leaves and full blocks around.
-                                        if (wood < 0 && loaded == 0) {
-                                            checkPieces(settings, Surround.sheltered(around, true), variant);
-                                        }
-                                    }
-                                }
+        for (int open = 0; open < 64; open++) {
+            for (int wood = -1; wood < 6; wood++) {
+                for (int heart = -1; heart < 6; heart += 3) {
+                    for (int loaded = 0; loaded < 2; loaded++) {
+                        int around = Surround.of(open, wood < 0 ? null : DIRECTIONS[wood], heart < 0 ? null : DIRECTIONS[heart], loaded == 1);
+                        // The branch touches the block on the side it is on, as Surround.read finds it.
+                        if (wood >= 0) {
+                            around = Surround.withWoodSides(around, 1 << wood);
+                        }
+                        for (int variant = 0; variant < Recipe.VARIANTS; variant += 5) {
+                            checkPieces(standard, around, variant);
+                            // Next to a branch whose wood comes right to the block's side.
+                            if (wood >= 0) {
+                                checkPieces(standard, Surround.woodReaches(around, true), variant);
+                            }
+                            // The leaf block it hangs on to has lost its leaves or does not have them yet.
+                            if (heart >= 0) {
+                                checkPieces(standard, Surround.heartBare(around, true), variant);
                             }
                         }
                     }
                 }
             }
         }
-        // Without buds, and with fewer thinner twigs.
+        // Without buds, with fewer thinner twigs, and with other sizes.
         for (int open = 1; open < 64; open += 7) {
-            int around = Surround.of(open, Direction.DOWN, null, false);
+            int around = Surround.withWoodSides(Surround.of(open, Direction.DOWN, null, false), 1 << Direction.DOWN.ordinal());
             checkPieces(standard.withBudSize(0), around, 3);
             for (int forks = 0; forks <= MiniBranch.MAX_FORKS; forks++) {
                 checkPieces(standard.withTwigForks(forks), around, 3);
             }
+            checkPieces(new ShapeSettings(WinterTwigs.MORE, 1, 14, 14, 1, 8, 14, 14), around, 7);
         }
         // Which spots have a mini branch.
         for (int depth = 1; depth <= 7; depth++) {
@@ -586,163 +606,100 @@ public final class LeafCalendarGameTests {
             }
         }
         check(standard.winterTwigs() == WinterTwigs.NEAR && standard.twigDepth() == 3, "the mod's own choice: twigs near branches");
-        check(standard.twigForks() == MiniBranch.MAX_FORKS && standard.budSize() == 4 && standard.fallSize() == 12 && standard.lastSize() == 8,
-                "the mod's own choice: three thinner twigs, buds of 4, clumps of 12 and 8 in autumn");
+        check(standard.twigForks() == MiniBranch.MAX_FORKS && standard.budSize() == 4,
+                "the mod's own choice: three thinner twigs, buds of 4");
+        check(standard.fallSize() == 12 && standard.lastSize() == 8 && standard.firstSize() == 8 && standard.halfSize() == 12,
+                "the mod's own sizes: 14, 12 and 8 in autumn, 8 and 12 in spring");
+        // coolcritter22 (2026-12-10): "the super small ones should probably only be reserved for buds".
+        for (LeafStage stage : LeafStage.values()) {
+            int size = ShapeRules.stageSize(standard, stage);
+            check(size == 0 || size >= ShapeSettings.MIN_LEAVES, "leaves are never smaller than half a block: " + stage + " " + size);
+        }
+        ShapeSettings tiny = new ShapeSettings(WinterTwigs.NEAR, 3, 1, 1, 3, 4, 1, 1);
+        check(tiny.firstSize() == ShapeSettings.MIN_LEAVES && tiny.halfSize() == ShapeSettings.MIN_LEAVES
+                        && tiny.fallSize() == ShapeSettings.MIN_LEAVES && tiny.lastSize() == ShapeSettings.MIN_LEAVES,
+                "a size below half a block is read as half a block: " + tiny);
+        check(standard.budSize() < ShapeSettings.MIN_LEAVES, "only a bud is smaller");
         helper.succeed();
     }
 
-    /** The checks of {@link #piecesAtEveryStage} for one leaf block. */
+    /** The checks of {@link #piecesAtEveryStage} for one leaf spot. */
     private static void checkPieces(ShapeSettings settings, int around, int variant) {
         int open = Surround.open(around);
-        int openCount = Integer.bitCount(open);
-        int forks = settings.forks();
-        boolean plain = settings.shape() == LeafShape.PLAIN;
-        Direction support = Surround.loaded(around) ? null : Surround.support(around);
+        int forks = settings.twigForks();
         Direction grow = Surround.grow(around);
-        boolean sheltered = Surround.sheltered(around);
         int base = ShapeRules.twigBase(around);
         int branchFaces = MiniBranch.faceCount(base, forks);
-        check(!Surround.sheltered(Surround.sheltered(around, false)) && Surround.sheltered(Surround.sheltered(around, true))
-                && Surround.open(Surround.sheltered(around, true)) == open, "the shelter mark is kept and changes nothing else");
         check(Surround.woodReaches(Surround.woodReaches(around, true)) && !Surround.woodReaches(Surround.woodReaches(around, false))
                 && Surround.open(Surround.woodReaches(around, true)) == open && Surround.wood(Surround.woodReaches(around, true)) == Surround.wood(around),
                 "the mark for wood at the block's side is kept and changes nothing else");
-        int full = ShapeRules.recipe(settings, around, variant, LeafStage.FULL, false);
-        check(full == ShapeRules.recipe(settings, around, variant), "in full leaf: the recipe of the shapes");
-        if (sheltered && open != 0) {
-            // Seen between neighbors that have lost their leaves: the outside of the block and nothing more.
-            check(Recipe.faces(full) && Recipe.quadCount(full, forks) == openCount, "in leaf inside the crown: outer faces only, open " + open);
-        }
+        // What a leaf box leans on: covered sides, the sides a branch touches, and the top if something rests there.
+        int joined = ~open & Recipe.OPEN_MASK | Surround.woodSides(around) | (Surround.loaded(around) ? 1 << Direction.UP.ordinal() : 0);
         for (LeafStage stage : LeafStage.values()) {
             for (int twig = 0; twig < 2; twig++) {
                 boolean twigSpot = twig == 1;
                 int recipe = ShapeRules.recipe(settings, around, variant, stage, twigSpot);
-                String what = settings.shape() + " limit " + settings.maxFaces() + (settings.fastLeaves() ? " fast" : "") + " " + stage
-                        + (twigSpot ? " twig spot" : "") + " open " + open + " wood " + Surround.wood(around)
+                String what = stage + (twigSpot ? " twig spot" : "") + " open " + open + " wood " + Surround.wood(around)
                         + (Surround.woodReaches(around) ? " at the side" : "") + " heart " + Surround.heart(around)
-                        + (Surround.heartBare(around) ? " (bare)" : "") + (Surround.loaded(around) ? " loaded" : "") + (sheltered ? " sheltered" : "") + " variant " + variant;
-                check(recipe >= 0 && recipe != Recipe.NONE, "a recipe is never negative: " + what);
-                check(Recipe.stage(recipe) == stage && Recipe.open(recipe) == open && Recipe.variant(recipe) == variant, "stage, open sides and variant kept: " + what);
-                // The limit is about the leaves, and the stick under a clump. A mini branch is counted apart.
-                int leaves = Recipe.leafQuadCount(recipe);
-                int count = Recipe.quadCount(recipe, forks);
-                check(leaves + (Recipe.stemOnly(recipe) ? Recipe.FACES_PER_STEM : 0) <= settings.maxFaces(),
-                        "never more faces of leaves than the limit, got " + leaves + ": " + what);
-                check(count == leaves + Recipe.twigFaces(recipe, forks), "all faces are those of the leaves and those of the mini branch: " + what);
-                if (Recipe.twig(recipe) != null) {
-                    check(Recipe.twig(recipe) == grow, "a mini branch grows away from the side its spot hangs on to: " + what);
-                    // Under leaves that are thinning the main twig alone is drawn: the thinner ones would be buried.
-                    int whole = stage == LeafStage.THINNER ? MiniBranch.faceCount(base, 0) : branchFaces;
-                    check(Recipe.twigFaces(recipe, forks) == (Recipe.stemOnly(recipe) ? Recipe.FACES_PER_STEM : whole),
-                            "a mini branch has five faces and five for each thinner twig, a stick four: " + what);
-                    check(Recipe.forks(recipe, forks) == (stage == LeafStage.THINNER ? 0 : forks), "thinner twigs at every stage but under thinning leaves: " + what);
-                    check(Recipe.stemOnly(recipe) || Recipe.twigBase(recipe) == base, "it starts where the wood is: " + what);
-                }
-                // Where leaves cannot be see-through.
-                boolean wholeBlock = stage == LeafStage.FULL || stage == LeafStage.THIN;
-                boolean most = stage == LeafStage.THINNER || stage == LeafStage.HALF;
-                int solid = wholeBlock ? openCount : (most && Recipe.faces(recipe) ? openCount : 0) + Recipe.clumpFaces(recipe) + Recipe.twigFaces(recipe, forks);
-                check(Recipe.solidWhole(recipe) == wholeBlock && Recipe.solidOuter(recipe) == (wholeBlock || most && Recipe.faces(recipe))
-                                && Recipe.solidQuadCount(recipe, forks) == solid,
-                        "where leaves are not see-through: a whole block in leaf, then the clump and the mini branch, never a flat picture: " + what);
-                if (open == 0) {
-                    check(count == 0, "a buried block shows nothing at any stage: " + what);
+                        + (Surround.heartBare(around) ? " (bare)" : "") + (Surround.loaded(around) ? " loaded" : "") + " variant " + variant
+                        + " " + settings;
+                if (stage == LeafStage.FULL) {
+                    check(recipe == Recipe.NONE, "in full leaf the game draws the block as it is: " + what);
                     continue;
                 }
+                check(recipe >= 0, "a recipe is never negative: " + what);
+                check(Recipe.stage(recipe) == stage, "the stage is kept: " + what);
+                int count = Recipe.quadCount(recipe, forks);
+                check(count == Recipe.leafQuadCount(recipe) + Recipe.twigFaces(recipe, forks), "all faces are those of the leaves and those of the mini branch: " + what);
                 if (stage.leafless()) {
-                    if (!twigSpot) {
-                        check(count == 0, "without leaves and without a mini branch: nothing: " + what);
+                    check(!Recipe.boxed(recipe) && Recipe.open(recipe) == open && Recipe.variant(recipe) == variant, "open sides and variant kept: " + what);
+                    if (!twigSpot || open == 0) {
+                        check(count == 0, "without leaves and without a mini branch, or buried: nothing: " + what);
                         continue;
                     }
                     boolean bud = stage == LeafStage.BUDS && settings.budSize() != 0;
-                    check(Recipe.twig(recipe) == grow && !Recipe.stemOnly(recipe) && !Recipe.faces(recipe)
-                                    && Recipe.planeCount(recipe) == 0 && Recipe.cards(recipe) == 0,
-                            "without leaves: the mini branch on a twig spot, growing away from the branch: " + what);
-                    check(Recipe.clump(recipe) == (bud ? settings.budSize() : 0) && Recipe.tuft(recipe) == bud && count == branchFaces + (bud ? 6 : 0),
+                    check(Recipe.twig(recipe) == grow && Recipe.twigBase(recipe) == base, "without leaves: the mini branch, growing away from the branch: " + what);
+                    check(Recipe.bud(recipe) == (bud ? settings.budSize() : 0) && count == branchFaces + (bud ? Recipe.FACES_PER_BUD : 0),
                             "and nothing else, but a bud on the end of the main twig before the first leaves: " + what);
                     continue;
                 }
-                if (plain) {
-                    check(Recipe.faces(recipe) && count == openCount, "plain: the outer faces and nothing else, at every stage with leaves: " + what);
+                int size = ShapeRules.stageSize(settings, stage);
+                check(size >= ShapeSettings.MIN_LEAVES && size < ShapeRules.WHOLE_BLOCK, "with fewer leaves a spot is smaller than a block, but at least half: " + what);
+                if (joined == 0) {
+                    check(count == 0 && !Recipe.boxed(recipe), "a box with nothing to lean on would hang in the air: nothing is drawn: " + what);
                     continue;
                 }
-                // Few leaves next to a leaf block that has none: nothing at all is drawn.
-                boolean inTheAir = (stage == LeafStage.LAST || stage == LeafStage.FIRST) && !twigSpot && support != null && Surround.supportBare(around);
-                check(Recipe.faces(recipe) != (Recipe.clump(recipe) != 0) || Recipe.planeCount(recipe) != 0 || inTheAir,
-                        "outer faces or a clump, never both; neither only where planes stand in: " + what);
-                switch (stage) {
-                    case FULL:
-                        check(twigSpot == (twig == 1) && recipe == full, "in full leaf a mini branch is hidden and not drawn: " + what);
-                        break;
-                    case THIN:
-                        check(recipe == Recipe.withStage(full, stage), "thinning: the pieces of full leaf, with another picture: " + what);
-                        break;
-                    case THINNER:
-                    case HALF: {
-                        boolean fall = stage == LeafStage.THINNER;
-                        int wanted = fall ? settings.fallSize() : settings.halfSize();
-                        if (sheltered) {
-                            check(Recipe.faces(recipe) && count == openCount, "inside the crown: the outer faces and nothing else: " + what);
-                        } else if (support == null) {
-                            check(Recipe.faces(recipe) && Recipe.clump(recipe) == 0 && Recipe.twig(recipe) == null && (fall || Recipe.cards(recipe) == 0),
-                                    "with nothing to hang on to: a whole block: " + what);
-                        } else {
-                            // A clump against the side the block hangs on to; a spot that is a clump in full leaf keeps that one.
-                            int expected = Recipe.clump(full) != 0 ? Recipe.withStage(full, stage)
-                                    : Recipe.withClump(Recipe.withStage(Recipe.start(open, variant), stage), wanted, support);
-                            if (fall && twigSpot && Recipe.twig(expected) == null) {
-                                // In autumn the mini branch shows through the thinned leaves.
-                                expected = Recipe.withTwig(expected, grow, base);
-                            }
-                            check(recipe == expected, (fall ? "most leaves gone" : "half grown") + ": a clump on the side the block hangs on to: " + what);
-                            check(Recipe.clump(recipe) != 0 && !Recipe.faces(recipe) && Recipe.planeCount(recipe) == 0 && Recipe.cards(recipe) == 0,
-                                    "a clump and no flat pieces: " + what);
-                        }
-                        break;
-                    }
-                    case LAST:
-                    case FIRST: {
-                        int wanted = stage == LeafStage.LAST ? settings.lastSize() : settings.firstSize();
-                        check(!Recipe.faces(recipe) && Recipe.cards(recipe) == 0, "few leaves: no outer faces, no cards: " + what);
-                        if (twigSpot) {
-                            check(Recipe.tuft(recipe) && Recipe.twig(recipe) == grow && Recipe.clump(recipe) > 0 && Recipe.clump(recipe) <= wanted
-                                            && Recipe.planeCount(recipe) == 0 && count == branchFaces + 6,
-                                    "a mini branch with a small clump on the end of its main twig: " + what);
-                        } else if (support != null && Surround.supportBare(around)) {
-                            check(count == 0 && Recipe.clump(recipe) == 0 && Recipe.twig(recipe) == null,
-                                    "nothing to sit against but a leaf block without leaves: nothing is drawn: " + what);
-                        } else if (support != null) {
-                            check(Recipe.clump(recipe) > 0 && Recipe.clump(recipe) <= wanted && Recipe.anchor(recipe) == support
-                                            && Recipe.twig(recipe) == null && Recipe.planeCount(recipe) == 0 && count == Recipe.clumpFaces(recipe),
-                                    "a small clump on the side the block hangs on to: " + what);
-                        } else if (sheltered) {
-                            check(count == 2 && (Recipe.plane(recipe, Recipe.PLANE_X) || Recipe.plane(recipe, Recipe.PLANE_Z)),
-                                    "inside the crown with nothing to hang on to: one upright plane and nothing else: " + what);
-                        } else {
-                            check(Recipe.plane(recipe, Recipe.PLANE_X) && Recipe.plane(recipe, Recipe.PLANE_Z) && count == 4, "two upright planes: " + what);
-                        }
-                        break;
-                    }
-                    default:
-                        break;
-                }
-                // A clump of autumn or spring is never larger than the clump the spot is in full leaf.
-                if (Recipe.clump(recipe) != 0 && Recipe.clump(full) != 0) {
-                    check(Recipe.clump(recipe) <= Recipe.clump(full), "a spot does not shrink when its leaves are grown, nor grow while it loses them: " + what);
-                }
-                // And a spot never grows while it loses leaves, nor shrinks while it gets them.
-                if (stage == LeafStage.LAST || stage == LeafStage.FIRST) {
-                    int larger = Recipe.clump(ShapeRules.recipe(settings, around, variant, stage == LeafStage.LAST ? LeafStage.THINNER : LeafStage.HALF, twigSpot));
-                    check(larger == 0 || Recipe.clump(recipe) <= larger, "the clump of few leaves is not larger than the one of most leaves: " + what);
+                check(Recipe.boxed(recipe) && Recipe.boxSize(recipe) == size && Recipe.boxJoined(recipe) == joined,
+                        "a leaf box of the stage's size, joined wherever there is something to lean on: " + what);
+                boolean showsTwig = twigSpot && stage.bareBlock();
+                check((Recipe.twig(recipe) != null) == showsTwig, "a mini branch under the last and the first leaves only: " + what);
+                if (showsTwig) {
+                    check(Recipe.twig(recipe) == grow && Recipe.twigBase(recipe) == base && Recipe.variant(recipe) == variant
+                                    && count == Recipe.FACES_PER_BOX + branchFaces,
+                            "the box sits at the foot of the mini branch: " + what);
+                } else {
+                    check(Recipe.variant(recipe) == 0 && count == Recipe.FACES_PER_BOX,
+                            "a box alone has six faces and no variant, so that all such boxes share their faces: " + what);
                 }
             }
         }
+        // A spot only shrinks while it loses its leaves, and only grows while it gets them.
+        check(ShapeRules.stageSize(settings, LeafStage.FULL) >= ShapeRules.stageSize(settings, LeafStage.THIN)
+                        && ShapeRules.stageSize(settings, LeafStage.THIN) >= ShapeRules.stageSize(settings, LeafStage.THINNER)
+                        && ShapeRules.stageSize(settings, LeafStage.THINNER) >= ShapeRules.stageSize(settings, LeafStage.LAST)
+                        && ShapeRules.stageSize(settings, LeafStage.LAST) > ShapeRules.stageSize(settings, LeafStage.BARE),
+                "in autumn a spot shrinks stage by stage: " + settings);
+        check(ShapeRules.stageSize(settings, LeafStage.BUDS) < ShapeRules.stageSize(settings, LeafStage.FIRST)
+                        && ShapeRules.stageSize(settings, LeafStage.FIRST) <= ShapeRules.stageSize(settings, LeafStage.HALF)
+                        && ShapeRules.stageSize(settings, LeafStage.HALF) <= ShapeRules.stageSize(settings, LeafStage.FULL),
+                "in spring a spot grows stage by stage: " + settings);
     }
 
     /**
-     * Read from real blocks: a leaf block that has lost its leaves no
-     * longer hides the face of its neighbor, a kind that does not shed
-     * always does, and in the plain look no leaf block ever does.
+     * Read from real blocks: a leaf block in full leaf is the game's own,
+     * a kind that does not shed stays so all year, a leaf block that has
+     * lost its leaves no longer covers the side of its neighbor, and a
+     * spot with its last leaves leans on what still has some.
      */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void bareNeighborsOpenSides(GameTestHelper helper) {
@@ -765,20 +722,19 @@ public final class LeafCalendarGameTests {
         LeafClock summer = LeafClock.of(rules, YEAR, stepOn(rules, YEAR, Season.SUMMER, 3));
         LeafClock winter = LeafClock.of(rules, YEAR, stepOn(rules, YEAR, Season.WINTER, 3));
         LeafLook look = LeafLook.forThread();
-        ShapeSettings mixed = ShapeSettings.DEFAULT;
-        ShapeSettings plain = mixed.withShape(LeafShape.PLAIN);
+        ShapeSettings standard = ShapeSettings.DEFAULT;
         int x = leaf.getX();
         int y = leaf.getY();
         int z = leaf.getZ();
 
-        // Summer, and no clock at all: as in stage 1.
-        int inSummer = look.recipe(mixed, summer, level, level, leaf, state);
-        check(inSummer == look.recipe(mixed, null, level, level, leaf, state) && inSummer == look.recipe(mixed, winter, null, level, leaf, state),
-                "in summer, without a clock and without biomes a leaf block is drawn the same");
-        check(Recipe.stage(inSummer) == LeafStage.FULL && look.stage(summer, level, state, x, y, z) == LeafStage.FULL, "in summer it is in full leaf");
-        check(Recipe.open(inSummer) == (1 << Direction.UP.ordinal() | 1 << Direction.NORTH.ordinal() | 1 << Direction.SOUTH.ordinal()),
+        // Summer, and no clock at all: the game's own leaf block.
+        check(look.recipe(standard, summer, level, level, leaf, state) == Recipe.NONE && look.recipe(standard, null, level, level, leaf, state) == Recipe.NONE
+                        && look.recipe(standard, winter, null, level, leaf, state) == Recipe.NONE,
+                "in summer, without a clock and without biomes a leaf block is drawn by the model it had before");
+        check(look.stage(summer, level, state, x, y, z) == LeafStage.FULL, "in summer it is in full leaf");
+        int summerSides = Surround.open(Surround.read(level, leaf, state));
+        check(summerSides == (1 << Direction.UP.ordinal() | 1 << Direction.NORTH.ordinal() | 1 << Direction.SOUTH.ordinal()),
                 "in summer leaf blocks and stone cover their sides; up, north and south are open");
-        check(look.recipe(plain, summer, level, level, leaf, state) == Recipe.NONE, "plain and in full leaf: drawn by the model the block had before");
 
         // The oak block hangs on to the deeper oak block to its east. Whether that one has leaves is passed on.
         BlockPos.MutableBlockPos holder = new BlockPos.MutableBlockPos();
@@ -791,30 +747,26 @@ public final class LeafCalendarGameTests {
                 "a neighbor toward the heart without leaves is told apart");
         check(!Surround.heartBare(Surround.read(level, leaf, state)) && !Surround.isOpen(Surround.read(level, leaf, state), Direction.EAST),
                 "in full leaf the neighbor toward the heart covers and has its leaves");
-        int lastNextToLeaves = ShapeRules.recipe(mixed, nextToLeaves, 0, LeafStage.LAST, false);
-        int lastNextToNothing = ShapeRules.recipe(mixed, nextToNothing, 0, LeafStage.LAST, false);
-        check(Recipe.clump(lastNextToLeaves) > 0 && Recipe.anchor(lastNextToLeaves) == Direction.EAST && Recipe.quadCount(lastNextToNothing, mixed.forks()) == 0,
-                "the last leaves sit against a neighbor that still has leaves, and are gone where it has none");
+        int lastNextToLeaves = ShapeRules.recipe(standard, nextToLeaves, 0, LeafStage.LAST, false);
+        int lastNextToNothing = ShapeRules.recipe(standard, nextToNothing, 0, LeafStage.LAST, false);
+        int east = 1 << Direction.EAST.ordinal();
+        int west = 1 << Direction.WEST.ordinal();
+        int down = 1 << Direction.DOWN.ordinal();
+        check(Recipe.boxed(lastNextToLeaves) && Recipe.boxSize(lastNextToLeaves) == standard.lastSize()
+                        && Recipe.boxJoined(lastNextToLeaves) == (east | west | down),
+                "the last leaves lean on the neighbors that still have leaves and on the stone: " + Recipe.boxJoined(lastNextToLeaves));
+        check(Recipe.boxed(lastNextToNothing) && Recipe.boxJoined(lastNextToNothing) == down,
+                "and no longer on neighbors without leaves: only the stone is left to lean on");
 
         // Winter: the oak neighbor is bare and covers nothing; the spruce still does.
-        int inWinter = look.recipe(mixed, winter, level, level, leaf, state);
+        int inWinter = look.recipe(standard, winter, level, level, leaf, state);
         check(Recipe.stage(inWinter) == LeafStage.BARE && look.stage(winter, level, state, x, y, z) == LeafStage.BARE, "in winter the oak leaf block is bare");
-        check(Recipe.open(inWinter) == (Recipe.open(inSummer) | 1 << Direction.EAST.ordinal()), "the bare oak neighbor no longer covers the east side");
-        check(Recipe.quadCount(inWinter, mixed.forks()) == 0, "a bare block away from any branch shows nothing");
+        check(Recipe.open(inWinter) == (summerSides | east), "the bare oak neighbor no longer covers the east side");
+        check(Recipe.quadCount(inWinter, standard.twigForks()) == 0, "a bare block away from any branch shows nothing");
         BlockState spruceState = level.getBlockState(leaf.west());
         check(look.stage(winter, level, spruceState, x - 1, y, z) == LeafStage.FULL, "spruce keeps its leaves");
-        int spruceInWinter = look.recipe(mixed, winter, level, level, leaf.west(), spruceState);
-        check(Recipe.stage(spruceInWinter) == LeafStage.FULL && (Recipe.open(spruceInWinter) & 1 << Direction.EAST.ordinal()) != 0,
-                "the spruce block's side toward the bare oak block is open");
-        int spruceInSummer = look.recipe(mixed, summer, level, level, leaf.west(), spruceState);
-        check((Recipe.open(spruceInSummer) & 1 << Direction.EAST.ordinal()) == 0, "and not toward the oak block in leaf");
-
-        // Plain: leaf blocks never cover each other; only the stone below does.
-        int plainInWinter = look.recipe(plain, winter, level, level, leaf.west(), spruceState);
-        check(plainInWinter == Recipe.NONE, "plain: the spruce block is still drawn by the model it had before");
-        int plainOak = look.recipe(plain, winter, level, level, leaf, state);
-        check(plainOak != Recipe.NONE && Recipe.stage(plainOak) == LeafStage.BARE && Recipe.open(plainOak) == (63 & ~(1 << Direction.DOWN.ordinal())),
-                "plain: the bare oak block is read with no leaf block covering it");
+        check(look.recipe(standard, winter, level, level, leaf.west(), spruceState) == Recipe.NONE,
+                "and is drawn by the model it had before all winter");
 
         // A branch next to it makes it a twig spot.
         Block branch = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_branch"));
@@ -823,19 +775,18 @@ public final class LeafCalendarGameTests {
             level.setBlock(leaf.north(), wood.getStateForRadius(1), 2 | 16);
             int thin = Surround.read(level, leaf, state);
             check(Surround.wood(thin) == Direction.NORTH && Surround.woodReaches(thin), "the thinnest branch reaches the side of its leaf block with a stub");
-            int withTwig = look.recipe(mixed, winter, level, level, leaf, state);
+            int withTwig = look.recipe(standard, winter, level, level, leaf, state);
             check(Recipe.twig(withTwig) == Direction.SOUTH && Recipe.twigBase(withTwig) == MiniBranch.FLUSH
-                            && Recipe.quadCount(withTwig, mixed.forks()) == MiniBranch.faceCount(MiniBranch.FLUSH, mixed.forks()),
+                            && Recipe.quadCount(withTwig, standard.twigForks()) == MiniBranch.faceCount(MiniBranch.FLUSH, standard.twigForks()),
                     "next to a thin branch the bare block shows a mini branch that starts at the block's side and grows away from the branch");
-            check(Recipe.quadCount(withTwig, mixed.forks()) == 17, "a main twig of five faces and three thinner ones of four each");
-            check(Recipe.quadCount(look.recipe(mixed.withWinterTwigs(WinterTwigs.NONE), winter, level, level, leaf, state), mixed.forks()) == 0,
+            check(Recipe.quadCount(withTwig, standard.twigForks()) == 17, "a main twig of five faces and three thinner ones of four each");
+            check(Recipe.quadCount(look.recipe(standard.withWinterTwigs(WinterTwigs.NONE), winter, level, level, leaf, state), standard.twigForks()) == 0,
                     "unless twigs are switched off");
-            check(Recipe.twig(look.recipe(plain, winter, level, level, leaf, state)) == Direction.SOUTH, "also in the plain look");
             // A thicker branch has no stub: its bark lies behind the block's side, and the mini branch starts inside the wood.
             level.setBlock(leaf.north(), wood.getStateForRadius(3), 2 | 16);
             int thick = Surround.read(level, leaf, state);
             check(Surround.wood(thick) == Direction.NORTH && !Surround.woodReaches(thick), "a thicker branch does not reach the side of its leaf block");
-            int reaching = look.recipe(mixed, winter, level, level, leaf, state);
+            int reaching = look.recipe(standard, winter, level, level, leaf, state);
             check(Recipe.twig(reaching) == Direction.SOUTH && Recipe.twigBase(reaching) == MiniBranch.REACH,
                     "next to a thicker branch the mini branch starts inside the wood");
             // One that fills its block is right at the side again.
@@ -849,275 +800,5 @@ public final class LeafCalendarGameTests {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
         }
         helper.succeed();
-    }
-
-    // ------------------------------------------------------------------
-    // The pictures
-    // ------------------------------------------------------------------
-
-    /**
-     * The basic thinning the pictures are built on ({@link io.github.superveryfastcar.dynamicleaves.shape.LeafThinning},
-     * which came from Seasons in 0.8.0): its order spreads the leaf pixels
-     * evenly, every stage takes away the same share of them and nothing
-     * else, a fallen pixel keeps its color, and the last stage has no
-     * leaves left. The test Seasons had for it, without the flat twigs.
-     */
-    @GameTest(template = "empty", batch = "dynamicleaves_calendar")
-    public static void basicThinningKeepsItsShare(GameTestHelper helper) {
-        // A leaf texture: two thirds leaves, the rest see-through.
-        int size = 16;
-        int[] texture = new int[size * size];
-        for (int i = 0; i < texture.length; i++) {
-            int grey = 90 + i % 70;
-            texture[i] = (i * 7 + i / size) % 3 == 0 ? 0x00203040 : 0xFF000000 | grey << 16 | grey << 8 | grey;
-        }
-        int leaves = opaqueCount(texture);
-        float[] order = io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.fallOrder(texture, size, 42L);
-        int firstHalf = 0;
-        for (int i = 0; i < order.length; i++) {
-            check(Float.isNaN(order[i]) == (texture[i] >>> 24 == 0), "only leaf pixels have a place in the order, at " + i);
-            if (!Float.isNaN(order[i]) && order[i] < 0.5F) {
-                firstHalf++;
-            }
-        }
-        check(Math.abs(firstHalf - leaves / 2.0) <= 1, "half the leaf pixels fall in the first half: " + firstHalf + " of " + leaves);
-        check(java.util.Arrays.equals(order, io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.fallOrder(texture, size, 42L)),
-                "the same texture and seed give the same order");
-        check(!java.util.Arrays.equals(order, io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.fallOrder(texture, size, 43L)),
-                "another seed another order");
-        int stages = 6;
-        int before = leaves;
-        for (int stage = 0; stage <= stages; stage++) {
-            int[] thinned = io.github.superveryfastcar.dynamicleaves.shape.LeafThinning.stage(texture, order, stage, stages);
-            int now = opaqueCount(thinned);
-            check(stage == 0 ? now == leaves : now < before, "stage " + stage + " has fewer leaf pixels (" + now + " after " + before + ")");
-            check(Math.abs(now - leaves * (1.0 - stage / (double) stages)) <= 1, "stage " + stage + " keeps its share of the leaves: " + now);
-            for (int i = 0; i < texture.length; i++) {
-                check((thinned[i] & 0xFFFFFF) == (texture[i] & 0xFFFFFF), "a fallen pixel keeps its color (for fast leaves)");
-                check(thinned[i] == texture[i] || thinned[i] >>> 24 == 0, "a pixel stays as it was or falls, nothing else");
-            }
-            before = now;
-        }
-        check(before == 0, "no leaves left at the last stage");
-        helper.succeed();
-    }
-
-    /** How many pixels of a picture are not fully see-through. */
-    private static int opaqueCount(int[] pixels) {
-        int count = 0;
-        for (int pixel : pixels) {
-            count += pixel >>> 24 != 0 ? 1 : 0;
-        }
-        return count;
-    }
-
-    /** The leaf pictures of the year lose and gain leaves step by step, and never the other way around. */
-    @GameTest(template = "empty", batch = "dynamicleaves_calendar")
-    public static void picturesThinStepByStep(GameTestHelper helper) {
-        PictureShares shares = PictureShares.DEFAULT;
-        for (int size : new int[] {16, 32}) {
-            int[] texture = madeUpTexture(size);
-            float full = LeafPictures.coverage(texture);
-            int[][] pictures = new int[LeafPicture.COUNT][];
-            float[] coverage = new float[LeafPicture.COUNT];
-            for (int number = 0; number < LeafPicture.COUNT; number++) {
-                LeafPicture which = LeafPicture.byNumber(number);
-                pictures[number] = LeafPictures.leaf(which, texture, size, 11L, shares);
-                check(pictures[number].length == texture.length, which + " is as large as the texture");
-                check(java.util.Arrays.equals(pictures[number], LeafPictures.leaf(which, texture, size, 11L, shares)), which + " comes out the same every time");
-                coverage[number] = LeafPictures.coverage(pictures[number]);
-            }
-            check(java.util.Arrays.equals(pictures[LeafPicture.FULL.ordinal()], texture), "the full picture is the texture");
-            float[] gone = {0.0F, shares.thin(), shares.thinner(), shares.last(), shares.youngGone(), shares.halfGone()};
-            for (int number = 1; number < LeafPicture.COUNT; number++) {
-                check(Math.abs(coverage[number] - full * (1.0F - gone[number])) < 0.02F, String.format(Locale.ROOT,
-                        "%s keeps %.0f %% of the leaves: covers %.3f of the picture, the texture %.3f",
-                        LeafPicture.byNumber(number), 100 * (1 - gone[number]), coverage[number], full));
-            }
-            // Leaves that are gone in one picture of autumn are gone in the next; spring grows them back in the same places.
-            int[][] chains = {{0, 1, 2, 3}, {0, 5, 4}};
-            for (int[] chain : chains) {
-                for (int link = 1; link < chain.length; link++) {
-                    int[] more = pictures[chain[link - 1]];
-                    int[] fewer = pictures[chain[link]];
-                    for (int i = 0; i < texture.length; i++) {
-                        check(fewer[i] >>> 24 == 0 || more[i] >>> 24 != 0, LeafPicture.byNumber(chain[link]) + " has no leaf where "
-                                + LeafPicture.byNumber(chain[link - 1]) + " has none");
-                    }
-                }
-            }
-            // Autumn keeps the colors; spring makes them lighter.
-            for (int i = 0; i < texture.length; i++) {
-                if (pictures[1][i] >>> 24 != 0) {
-                    check(pictures[1][i] == texture[i], "a thinned picture keeps the colors of its leaves");
-                }
-                if (pictures[4][i] >>> 24 != 0) {
-                    int red = texture[i] & 0xFF;
-                    check((pictures[4][i] & 0xFF) == Math.min(255, Math.round(red * shares.youngLight())), "young leaves are lighter by the set factor");
-                }
-            }
-            // The leaves go from the outside in: of the leaves outside the heart of the picture more are gone than of those in it,
-            // in every picture, and the very middle is the last to go.
-            float middle = size / 2.0F;
-            float reach = shares.heart() * middle;
-            for (int number = 1; number < LeafPicture.COUNT; number++) {
-                int[] in = new int[2];
-                int[] out = new int[2];
-                for (int i = 0; i < texture.length; i++) {
-                    if (texture[i] >>> 24 == 0) {
-                        continue;
-                    }
-                    double far = Math.hypot(i % size + 0.5F - middle, i / size + 0.5F - middle);
-                    int[] where = far < reach / 2.0F ? in : far > reach ? out : null;
-                    if (where != null) {
-                        where[0]++;
-                        where[1] += pictures[number][i] >>> 24 != 0 ? 1 : 0;
-                    }
-                }
-                float keptIn = in[1] / (float) in[0];
-                float keptOut = out[1] / (float) out[0];
-                check(keptIn > keptOut + 0.15F, String.format(Locale.ROOT, "%s keeps the leaves in its heart longer than the outer ones: %.2f of the inner, %.2f of the outer",
-                        LeafPicture.byNumber(number), keptIn, keptOut));
-            }
-            // Without the weight, the order is the basic thinning's; with all of it, no leaf of the heart goes before one outside it.
-            float[] plain = LeafPictures.fallOrder(texture, size, 11L);
-            check(LeafPictures.edgeOrder(plain, size, 0.0F, shares.heart()) == plain, "with no weight on the place the order is left as it is");
-            float[] strict = LeafPictures.edgeOrder(plain, size, 1.0F, shares.heart());
-            float lastOutside = -1.0F;
-            float firstInside = 2.0F;
-            for (int i = 0; i < texture.length; i++) {
-                if (Float.isNaN(plain[i])) {
-                    check(Float.isNaN(strict[i]), "what is no leaf has no turn");
-                    continue;
-                }
-                double far = Math.hypot(i % size + 0.5F - middle, i / size + 0.5F - middle);
-                if (far >= reach) {
-                    lastOutside = Math.max(lastOutside, strict[i]);
-                } else if (far < reach - 1.0F) {
-                    firstInside = Math.min(firstInside, strict[i]);
-                }
-            }
-            check(lastOutside < firstInside, "with all the weight on the place, every leaf outside the heart goes before those well inside it");
-
-            // The cards thin with the leaves.
-            int[] card = LeafPictures.card(LeafPicture.FULL, texture, size, 11L, shares);
-            check(java.util.Arrays.equals(card, CardPicture.make(texture, size, 11L)), "the full card is the card of the texture");
-            int[] thinCard = LeafPictures.card(LeafPicture.THIN, texture, size, 11L, shares);
-            int[] thinnerCard = LeafPictures.card(LeafPicture.THINNER, texture, size, 11L, shares);
-            for (int i = 0; i < card.length; i++) {
-                check((thinCard[i] == 0 || card[i] != 0) && (thinnerCard[i] == 0 || thinCard[i] != 0), "a thinned card has no leaf where the fuller one has none");
-            }
-            check(CardPicture.coverage(thinnerCard) < CardPicture.coverage(thinCard) && CardPicture.coverage(thinCard) < CardPicture.coverage(card),
-                    "each card has fewer leaves than the one before");
-        }
-        // Which picture a stage is drawn with.
-        check(LeafPicture.forStage(LeafStage.FULL) == LeafPicture.FULL && LeafPicture.forStage(LeafStage.THIN) == LeafPicture.THIN
-                && LeafPicture.forStage(LeafStage.THINNER) == LeafPicture.THINNER && LeafPicture.forStage(LeafStage.LAST) == LeafPicture.LAST
-                && LeafPicture.forStage(LeafStage.FIRST) == LeafPicture.YOUNG && LeafPicture.forStage(LeafStage.HALF) == LeafPicture.HALF,
-                "every stage with leaves has its picture");
-        for (int number = 0; number < LeafPicture.COUNT; number++) {
-            check((LeafPicture.byNumber(number).cardSuffix() != null) == (number < LeafPicture.CARD_COUNT), "the first pictures come with a card: " + number);
-        }
-        // The numbers of the pictures: in range and in order, and read from an atlas file with gaps.
-        PictureShares wild = new PictureShares(0.9F, 0.2F, -1.0F, 0.1F, 9.0F, 0.6F, Float.NaN, 7.0F, 0.0F);
-        check(wild.edge() == 1.0F && wild.heart() == PictureShares.MIN_HEART && shares.edge() == 0.6F && shares.heart() == 0.75F,
-                "how much the leaves go from the outside in, and the heart of a picture, in range: " + wild);
-        check(wild.thin() == 0.9F && wild.thinner() == 0.9F && wild.last() == 0.9F, "autumn's pictures never gain leaves: " + wild);
-        check(wild.halfGone() == 0.6F && wild.youngGone() == 0.6F, "young leaves are never more than half-grown ones: " + wild);
-        check(wild.youngLight() == PictureShares.MAX_LIGHT && wild.halfLight() >= PictureShares.MIN_LIGHT, "lightness in range: " + wild);
-        PictureShares read = PictureShares.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{\"thin\": 0.25, \"young_light\": 1.3}")).getOrThrow();
-        check(read.thin() == 0.25F && read.youngLight() == 1.3F && read.thinner() == shares.thinner() && read.halfGone() == shares.halfGone(),
-                "numbers left out of an atlas file keep the mod's own values: " + read);
-        check(PictureShares.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow().equals(shares), "an empty entry is the mod's own values");
-        helper.succeed();
-    }
-
-    /**
-     * Since 0.8.1 the leaf pictures are made faster, and they must be the
-     * same as before to the last pixel. The sort that puts the pixels in
-     * their order sorts plain whole numbers now
-     * ({@link LeafThinning#inOrder}); here it is held against the sort it
-     * replaced, on numbers with many ties, minus zero, negative numbers
-     * and infinities. And the order of a texture is worked out once for
-     * all its pictures now; here every picture and card made from such a
-     * shared order is held against the one made on its own.
-     */
-    @GameTest(template = "empty", batch = "dynamicleaves_calendar")
-    public static void picturesAreTheSameMadeFaster(GameTestHelper helper) {
-        Random random = new Random(5L);
-        float[] odd = {0.0F, -0.0F, 1.0F, -1.0F, 0.5F, -0.5F, Float.MIN_VALUE, -Float.MIN_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE,
-                Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY};
-        for (int round = 0; round < 300; round++) {
-            int length = 1 + random.nextInt(400);
-            float[] values = new float[length];
-            for (int i = 0; i < length; i++) {
-                // Mostly a handful of values, so that there are many ties; now and then an odd one or any at all.
-                int kind = random.nextInt(10);
-                values[i] = kind < 6 ? random.nextInt(5) / 4.0F - 0.5F : kind < 8 ? odd[random.nextInt(odd.length)] : random.nextFloat() * 2.0F - 1.0F;
-            }
-            // Some of the places, in a scrambled order, as the callers may hand them.
-            int[] places = new int[length];
-            for (int i = 0; i < length; i++) {
-                places[i] = i;
-            }
-            for (int i = length - 1; i > 0; i--) {
-                int j = random.nextInt(i + 1);
-                int kept = places[i];
-                places[i] = places[j];
-                places[j] = kept;
-            }
-            int count = random.nextInt(length + 1);
-            Integer[] boxed = new Integer[count];
-            for (int i = 0; i < count; i++) {
-                boxed[i] = places[i];
-            }
-            // The sort it replaced: by the number, then by the place.
-            Arrays.sort(boxed, (a, b) -> {
-                int byValue = Float.compare(values[a], values[b]);
-                return byValue != 0 ? byValue : Integer.compare(a, b);
-            });
-            int[] sorted = LeafThinning.inOrder(values, places, count);
-            check(sorted.length == count, "round " + round + ": as many places come out as go in");
-            for (int i = 0; i < count; i++) {
-                check(sorted[i] == boxed[i], "round " + round + ": place " + i + " of " + count + " is " + sorted[i] + " (" + values[sorted[i]]
-                        + "), the old sort puts " + boxed[i] + " (" + values[boxed[i]] + ") there");
-            }
-        }
-
-        // The pictures from an order shared by all of them.
-        PictureShares wild = new PictureShares(0.9F, 0.2F, -1.0F, 0.1F, 9.0F, 0.6F, Float.NaN, 7.0F, 0.0F);
-        for (PictureShares shares : List.of(PictureShares.DEFAULT, wild)) {
-            for (int size : new int[] {16, 32}) {
-                int[] texture = madeUpTexture(size);
-                int[] kept = texture.clone();
-                for (long seed : new long[] {11L, -4L}) {
-                    float[] leafOrder = LeafPictures.leafOrder(texture, size, seed, shares);
-                    int[] card = CardPicture.make(texture, size, seed);
-                    float[] cardOrder = LeafPictures.cardOrder(card, LeafPictures.fallOrder(texture, size, seed), size, shares);
-                    for (int number = 0; number < LeafPicture.COUNT; number++) {
-                        LeafPicture which = LeafPicture.byNumber(number);
-                        check(Arrays.equals(LeafPictures.leaf(which, texture, leafOrder, shares), LeafPictures.leaf(which, texture, size, seed, shares)),
-                                which + " from the shared order is the picture made on its own, " + size + " pixels, seed " + seed);
-                        check(Arrays.equals(LeafPictures.card(which, card, cardOrder, shares), LeafPictures.card(which, texture, size, seed, shares)),
-                                "and so is its card, " + size + " pixels, seed " + seed);
-                    }
-                }
-                check(Arrays.equals(texture, kept), "making the pictures leaves the texture as it was");
-            }
-        }
-        helper.succeed();
-    }
-
-    /** A made-up leaf texture: about two thirds of its pixels are leaf, in a fixed scatter, in mid greys. */
-    private static int[] madeUpTexture(int size) {
-        int[] texture = new int[size * size];
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                boolean leaf = PosHash.unit(PosHash.hash(7L, x, y)) < 0.66F;
-                int grey = 90 + (x * 7 + y * 3) % 80;
-                texture[y * size + x] = leaf ? 0xFF000000 | grey << 16 | grey + 20 << 8 | grey : 0x00FFFFFF;
-            }
-        }
-        return texture;
     }
 }
