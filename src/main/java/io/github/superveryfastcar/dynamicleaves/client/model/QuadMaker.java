@@ -54,6 +54,9 @@ final class QuadMaker {
     /** Whether the planes inside a leaf block show the filled picture, which nothing can be seen through. */
     static final boolean DEV_BACK = "1".equals(System.getenv("DL_BACK"));
 
+    /** Whether a leaf box's faces on its joined sides take the game's soft shadows, like a whole leaf block's. */
+    static final boolean DEV_BOX_AO = "1".equals(System.getenv("DL_BOXAO"));
+
     private static float knob(String name, float standard) {
         String value = System.getenv(name);
         return value == null || value.isEmpty() ? standard : Float.parseFloat(value);
@@ -314,7 +317,10 @@ final class QuadMaker {
         }
         java.util.List<BakedQuad> faces = new java.util.ArrayList<>(12);
         for (Direction side : DIRECTIONS) {
-            faces.add(inPlace(sprite, side, lo, hi, tint, 1.0F));
+            // A face on a joined side lies in the side of the block and looks at the neighbor: with the look test
+            // knob DL_BOXAO it takes the game's soft shadows there, exactly like that face of a whole leaf block.
+            boolean joined = (free & 1 << side.ordinal()) == 0;
+            faces.add(inPlace(sprite, side, lo, hi, tint, 1.0F, DEV_BOX_AO && joined));
         }
         if (DEV_BOX_PLANES) {
             // Like a whole block: a plane through the middle of the box across every axis on which it is thick enough.
@@ -371,6 +377,12 @@ final class QuadMaker {
      * @param hi   where it ends
      */
     private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint, float bright) {
+        return inPlace(sprite, side, lo, hi, tint, bright, false);
+    }
+
+    /** As above; {@code occlusion} says whether the face takes the game's soft shadows. */
+    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint, float bright,
+                                     boolean occlusion) {
         float[][] points = corners(side, lo, hi);
         Vector3f[] corners = new Vector3f[4];
         float[] u = new float[4];
@@ -408,7 +420,7 @@ final class QuadMaker {
                 }
             }
         }
-        return quad(sprite, corners, u, v, tint, true, false, bright);
+        return quad(sprite, corners, u, v, tint, true, occlusion, bright);
     }
 
     /**
@@ -563,14 +575,27 @@ final class QuadMaker {
     /** One face, drawn at a share of its brightness (look test, see the knobs at the top). */
     private static BakedQuad quad(TextureAtlasSprite sprite, Vector3f[] corners, float[] u, float[] v,
                                   int tint, boolean shade, boolean occlusion, float bright) {
-        int level = Math.round(255.0F * Math.max(0.0F, Math.min(1.0F, bright)));
         Vector3f normal = new Vector3f(corners[1]).sub(corners[0]).cross(new Vector3f(corners[2]).sub(corners[0])).normalize();
+        Direction facing = Direction.getNearest(normal.x, normal.y, normal.z);
+        if (!occlusion && shade) {
+            // The darkening by direction goes into the face's own color, with the game's numbers, and the game is
+            // told to add none: the same picture as the game's own darkening (checked 2026-12-11, pixel for pixel),
+            // but it does not depend on how a drawing mod treats faces without soft shadows.
+            bright *= switch (facing) {
+                case DOWN -> 0.5F;
+                case UP -> 1.0F;
+                case NORTH, SOUTH -> 0.8F;
+                case WEST, EAST -> 0.6F;
+            };
+            shade = false;
+        }
+        int level = Math.round(255.0F * Math.max(0.0F, Math.min(1.0F, bright)));
         QuadBakingVertexConsumer baker = new QuadBakingVertexConsumer();
         baker.setSprite(sprite);
         baker.setTintIndex(tint);
         baker.setShade(shade);
         baker.setHasAmbientOcclusion(occlusion);
-        baker.setDirection(Direction.getNearest(normal.x, normal.y, normal.z));
+        baker.setDirection(facing);
         for (int i = 0; i < 4; i++) {
             baker.addVertex(corners[i].x, corners[i].y, corners[i].z)
                     .setColor(level, level, level, 255)
