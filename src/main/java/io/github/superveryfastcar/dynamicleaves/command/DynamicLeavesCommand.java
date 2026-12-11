@@ -200,7 +200,7 @@ public final class DynamicLeavesCommand {
         BlockPos at = BlockPos.containing(source.getPosition());
         Holder<Biome> biome = level.getNoiseBiome(at.getX() >> 2, at.getY() >> 2, at.getZ() >> 2);
         String here = biome.unwrapKey().map(key -> key.location().toString()).orElse("this biome");
-        source.sendSuccess(() -> Component.literal("Here (" + here + "): " + describe(clock, clock.moment(biome.value())) + ".")
+        source.sendSuccess(() -> Component.literal("Here (" + here + "): " + describe(clock, clock.moment(biome.value(), at.getX(), at.getZ())) + ".")
                 .withStyle(ChatFormatting.GRAY), false);
         source.sendSuccess(() -> Component.literal("Bare blocks: "
                 + (LeafWalker.bareBlocksNow() ? "on"

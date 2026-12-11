@@ -213,17 +213,27 @@ public final class LeafWalker {
         return state.getBlock() instanceof BareLeavesBlock && (now == null || now.schedule(state.getBlock()) == null);
     };
 
-    /** Says of a biome whether its leaf spots may want anything but full leaf by the clock in use: it has a winter and is not in full leaf. */
+    /**
+     * Says of a biome whether its leaf spots may want anything but full
+     * leaf by the clock in use: it has a winter and is not in full leaf.
+     * Asked for the chunk whose first block is at {@link #chunkX},
+     * {@link #chunkZ}: with a climate by position the year of a place goes
+     * by its chunk as well as its biome.
+     */
     private final Predicate<Holder<Biome>> notLeafy = biome -> {
-        LeafMoment moment = clock.moment(biome.value());
+        LeafMoment moment = clock.moment(biome.value(), this.chunkX, this.chunkZ);
         return moment != null && !moment.full();
     };
 
-    /** Says of a biome whether its leaf spots may want anything but the bare block by the clock in use. */
+    /** Says of a biome whether its leaf spots may want anything but the bare block by the clock in use, in the chunk at {@link #chunkX}, {@link #chunkZ}. */
     private final Predicate<Holder<Biome>> notBare = biome -> {
-        LeafMoment moment = clock.moment(biome.value());
+        LeafMoment moment = clock.moment(biome.value(), this.chunkX, this.chunkZ);
         return moment == null || !moment.bare();
     };
+
+    /** The first block of the chunk being walked, for {@link #notLeafy} and {@link #notBare}. */
+    private int chunkX;
+    private int chunkZ;
 
     /** Where the places of a section stand: all in full leaf (or without a winter), all bare, or otherwise. */
     private static final int ALL_LEAFY = 0;
@@ -422,7 +432,7 @@ public final class LeafWalker {
      */
     @Nullable
     private static LeafMoment momentAt(ServerLevel level, BlockPos pos, LeafClock clock) {
-        return clock.moment(level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value());
+        return clock.moment(level.getNoiseBiome(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2).value(), pos.getX(), pos.getZ());
     }
 
     /**
@@ -702,6 +712,8 @@ public final class LeafWalker {
             chunksLooked++;
         }
         boolean shedding = enabled && now != null && !now.allFull() && now.hasKinds();
+        chunkX = chunk.getPos().getMinBlockX();
+        chunkZ = chunk.getPos().getMinBlockZ();
         Arrays.fill(columnKnown, false);
         LevelChunkSection[] sections = chunk.getSections();
         for (int index = first; index < sections.length; index++) {
@@ -815,7 +827,7 @@ public final class LeafWalker {
                         Biome biome = section.getNoiseBiome(x >> 2, y >> 2, z >> 2).value();
                         if (biome != lastBiome) {
                             lastBiome = biome;
-                            lastMoment = now.moment(biome);
+                            lastMoment = now.moment(biome, baseX, baseZ);
                         }
                         moment = lastMoment;
                     }

@@ -351,7 +351,7 @@ public final class LeafBursts {
         if (schedule == null) {
             return false;
         }
-        LeafMoment moment = was.moment(level.getNoiseBiome(x >> 2, y >> 2, z >> 2).value());
+        LeafMoment moment = was.moment(level.getNoiseBiome(x >> 2, y >> 2, z >> 2).value(), x, z);
         if (moment == null) {
             return false;
         }

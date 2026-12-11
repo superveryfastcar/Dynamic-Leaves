@@ -376,17 +376,19 @@ public final class TreeSeasons implements SeasonManager {
         if (biome == null || !SeasonsApi.hasWinter(biome)) {
             return Place.WITHOUT_SEASONS;
         }
-        return place(true, yearOf(level, biome), calendarValue(level));
+        return place(true, yearOf(level, biome, pos), calendarValue(level));
     }
 
     /**
-     * The year Seasons has for a biome on the side of a world, or null if
-     * it has none (no climate) or its years are not known yet.
+     * The year Seasons has for a place on the side of a world: that of
+     * its biome, or with a climate by position that of the place's own
+     * climate ({@link PlaceYears#at}). Null if it has none (no climate) or
+     * its years are not known yet.
      */
     @Nullable
-    private static PlaceYear yearOf(LevelReader level, Biome biome) {
+    private static PlaceYear yearOf(LevelReader level, Biome biome, BlockPos pos) {
         PlaceYears years = SeasonsApi.placeYears(level);
-        return years == null ? null : years.of(biome);
+        return years == null ? null : years.at(pos.getX(), pos.getZ(), biome);
     }
 
     /**
@@ -424,7 +426,7 @@ public final class TreeSeasons implements SeasonManager {
         if (biome == null || !SeasonsApi.hasWinter(biome)) {
             return ClimateZoneType.NONE;
         }
-        return climate(true, yearOf(level, biome));
+        return climate(true, yearOf(level, biome, pos));
     }
 
     /**

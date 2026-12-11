@@ -4,6 +4,7 @@ import io.github.superveryfastcar.calendar.api.CalendarRules;
 import io.github.superveryfastcar.seasons.api.PlaceYear;
 import io.github.superveryfastcar.seasons.api.PlaceYears;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -47,7 +48,15 @@ import net.minecraft.world.level.biome.Biome;
  * (a player who joins another server); otherwise it hands back the set it
  * was given. So the identity of a set is its version, as for Seasons' own.
  *
- * <p>A set never changes once made, so any thread may read it.</p>
+ * <h2>Climate by position</h2>
+ * In a world with a climate by position (Seasons 0.20.0 with Climate
+ * Zones) the seasons of a place follow from where it lies, not from its
+ * biome: a forest far north is bare for longer than the same forest in
+ * the south. {@link #at} gives the leaf year of a place; the leaf years
+ * of such climates are made when first asked for and kept with the set.
+ *
+ * <p>The leaf years of the biomes never change once a set is made; the
+ * leaf years by position only ever get more. Any thread may read a set.</p>
  */
 public final class LeafYears {
 
@@ -71,6 +80,17 @@ public final class LeafYears {
     /** The leaf year of every biome with a winter, or null for the calendar's year everywhere. */
     @Nullable
     private final Map<Biome, LeafYear> byBiome;
+
+    /**
+     * The leaf years of the climates by position made so far, by Seasons'
+     * key of the place ({@link PlaceYears#keyAt}). Never changed once in
+     * use: a new year makes a new map, which is swapped in (see
+     * {@link #byPlaceKey}). Empty in a world that follows its biomes.
+     */
+    private volatile Int2ObjectOpenHashMap<LeafYear> byPlaceKey = new Int2ObjectOpenHashMap<>();
+
+    /** The same years as {@link #byPlaceKey}, in the order they were made; swapped in with it. */
+    private volatile List<LeafYear> placeYears = List.of();
 
     private LeafYears(SeasonSettings settings, CalendarRules rules, @Nullable PlaceYears source,
                       @Nullable Registry<Biome> biomes) {
@@ -140,6 +160,26 @@ public final class LeafYears {
     }
 
     /**
+     * A set made from a given set of Seasons' years, for the tests: they
+     * make the years of a player's game on the server
+     * ({@code PlaceYears.of(..., true)}), which {@link #forLevel} cannot.
+     */
+    public static LeafYears forTests(SeasonSettings settings, CalendarRules rules, PlaceYears source, Registry<Biome> biomes) {
+        return new LeafYears(settings, rules, source, biomes);
+    }
+
+    /**
+     * A number that changes whenever a place may get another leaf year
+     * than before with these years: the climate by position of the side
+     * got or lost tiles, or is new ({@link PlaceYears#placesStamp}). The
+     * same all the time in a world that follows its biomes. Cheap enough
+     * to ask for every leaf block.
+     */
+    public long placesStamp() {
+        return source == null ? 0L : source.placesStamp();
+    }
+
+    /**
      * Whether two sets give every biome the same leaf year: made by equal
      * rules and season lengths from the same years of Seasons for the same
      * list of biomes. Two sets by the calendar alone with equal rules are
@@ -159,6 +199,82 @@ public final class LeafYears {
     /** The season lengths the years were made by. */
     public CalendarRules rules() {
         return rules;
+    }
+
+    /**
+     * Whether the world of the side has its climate by position
+     * ({@link PlaceYears#byPosition}, Seasons 0.20.0 with Climate Zones):
+     * the leaf year of a place then follows where it lies, and
+     * {@link #at} is the one to ask.
+     */
+    public boolean byPosition() {
+        return source != null && source.byPosition();
+    }
+
+    /**
+     * The leaf year of a place.
+     *
+     * <p>In a world with a climate by position the year of the place's
+     * climate (Seasons' {@link PlaceYears#keyAt}, the same for all blocks
+     * of a chunk), made the first time it is asked for and then kept for
+     * this set; a biome that keeps its own seasons (a snowy biome, a
+     * client that has not been sent that part of the world yet) gets the
+     * biome's year. Everywhere else the same as {@link #of}.</p>
+     *
+     * <p>Any thread may ask; after the first question about a climate it
+     * looks up a map that never changes and makes no object.</p>
+     *
+     * @param biome  a biome of the side the set was made for, at the place
+     * @param blockX the place
+     * @param blockZ the place
+     * @return its leaf year, or null if the place has no winter
+     */
+    @Nullable
+    public LeafYear at(Biome biome, int blockX, int blockZ) {
+        PlaceYears places = source;
+        if (byBiome == null || places == null) {
+            return of(biome);
+        }
+        int key = places.keyAt(blockX, blockZ, biome);
+        if (key < PlaceYears.POSITION_KEYS_FROM) {
+            // No seasons from Seasons (NO_KEY) or the biome's own year:
+            // what the biome has here, including the calendar's year for
+            // a biome with a winter but no climate.
+            return of(biome);
+        }
+        LeafYear year = byPlaceKey.get(key);
+        return year != null ? year : makePlaceYear(places, key, biome);
+    }
+
+    /** Makes the leaf year of a place's key, unless another thread just did; one at a time, so a key has one leaf year. */
+    private synchronized LeafYear makePlaceYear(PlaceYears places, int key, Biome biome) {
+        LeafYear year = byPlaceKey.get(key);
+        if (year != null) {
+            return year;
+        }
+        PlaceYear place = places.byKey(key);
+        if (place == null) {
+            return of(biome);
+        }
+        year = LeafYear.of(place, settings, rules);
+        Int2ObjectOpenHashMap<LeafYear> next = new Int2ObjectOpenHashMap<>(byPlaceKey);
+        next.put(key, year);
+        List<LeafYear> made = new ArrayList<>(placeYears);
+        made.add(year);
+        // The list first: a reader that sees the new map also sees the
+        // year in the list (LeafClock compares clocks by the list).
+        placeYears = Collections.unmodifiableList(made);
+        byPlaceKey = next;
+        return year;
+    }
+
+    /**
+     * The leaf years of the climates by position made so far, oldest
+     * first. Grows while the set is in use; empty in a world that follows
+     * its biomes.
+     */
+    public List<LeafYear> placeYears() {
+        return placeYears;
     }
 
     /** Whether every biome with a winter goes by the calendar's year (Seasons' years were not known). */

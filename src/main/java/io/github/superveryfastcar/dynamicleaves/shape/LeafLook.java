@@ -1,6 +1,7 @@
 package io.github.superveryfastcar.dynamicleaves.shape;
 
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafSchedule;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
@@ -151,14 +152,27 @@ public final class LeafLook implements Surround.LeafCover {
     private WeakReference<LeafClock> rememberedClock = new WeakReference<>(null);
 
     /**
+     * The places stamp of the years the memories were filled from
+     * ({@link LeafYears#placesStamp}): with a climate by position a tile
+     * that comes late gives its places another year, under the same clock.
+     */
+    private long rememberedStamp;
+
+    /**
      * Says of a biome whether a leaf spot there may show anything but full
      * leaf at the moment in question ({@link #clock}): it has a winter and
-     * is not in full leaf.
+     * is not in full leaf. Asked for the section whose first block is at
+     * {@link #leafyX}, {@link #leafyZ}: with a climate by position the
+     * year of a place goes by its chunk as well as its biome.
      */
     private final Predicate<Holder<Biome>> notLeafy = biome -> {
-        LeafMoment moment = this.clock.moment(biome.value());
+        LeafMoment moment = this.clock.moment(biome.value(), this.leafyX, this.leafyZ);
         return moment != null && !moment.full();
     };
+
+    /** The first block of the section {@link #notLeafy} is asked about. Only set while {@link #leafy} runs. */
+    private int leafyX;
+    private int leafyZ;
 
     /** The question being answered, for {@link #leaves}. Only set while {@link #recipe} runs. */
     @Nullable
@@ -326,7 +340,11 @@ public final class LeafLook implements Surround.LeafCover {
         // Compared by identity: a new moment is a new clock object. Emptying
         // the memories at every step of the calendar also keeps them from
         // going stale when a server changes which biomes have a winter.
-        if (rememberedClock.get() != clock || rememberedBiomes.get() != biomes) {
+        // With a climate by position, also when the player's game got the
+        // climate of more land (or let some go): the places there had the
+        // year of their biome until now. Seasons draws those chunks again.
+        long stamp = clock.years().placesStamp();
+        if (rememberedClock.get() != clock || rememberedBiomes.get() != biomes || rememberedStamp != stamp) {
             Arrays.fill(known, false);
             Arrays.fill(moments, null);
             Arrays.fill(spotStates, null);
@@ -335,6 +353,7 @@ public final class LeafLook implements Surround.LeafCover {
             quietKnown = false;
             rememberedClock = new WeakReference<>(clock);
             rememberedBiomes = new WeakReference<>(biomes);
+            rememberedStamp = stamp;
         }
     }
 
@@ -399,6 +418,8 @@ public final class LeafLook implements Surround.LeafCover {
             return false;
         }
         int index = Mth.clamp(chunk.getSectionIndexFromSectionY(y), 0, chunk.getSectionsCount() - 1);
+        leafyX = x << 4;
+        leafyZ = z << 4;
         return !chunk.getSection(index).getBiomes().maybeHas(notLeafy);
     }
 
@@ -423,8 +444,15 @@ public final class LeafLook implements Surround.LeafCover {
 
     /**
      * Where the place of a block stands in its year, between
-     * {@link #begin} and {@link #end}: the moment of its biome, or null
-     * where there is no winter.
+     * {@link #begin} and {@link #end}: the moment of its biome (and, with
+     * a climate by position, of its chunk), or null where there is no
+     * winter. A cube of 4 by 4 by 4 blocks never spans two chunks, so the
+     * memory by cube holds.
+     *
+     * <p>With a climate by position a player's game may not have the
+     * climate of a far chunk yet; until it comes, the place counts by its
+     * biome. When it comes, {@link #begin} empties every memory (the
+     * places stamp changed) and Seasons draws those chunks again.</p>
      */
     @Nullable
     private LeafMoment momentAt(int x, int y, int z) {
@@ -436,7 +464,7 @@ public final class LeafLook implements Surround.LeafCover {
         if (known[slot] && cubes[slot] == cube) {
             return moments[slot];
         }
-        LeafMoment moment = clock.moment(biomes.getNoiseBiome(cubeX, cubeY, cubeZ).value());
+        LeafMoment moment = clock.moment(biomes.getNoiseBiome(cubeX, cubeY, cubeZ).value(), x, z);
         cubes[slot] = cube;
         known[slot] = true;
         moments[slot] = moment;
