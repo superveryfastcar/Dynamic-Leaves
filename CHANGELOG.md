@@ -3,6 +3,33 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.10.0
+
+Leaves follow the climate of their place (design C1, "climate by position",
+approved by coolcritter22 on 2026-12-11). Needs Seasons 0.20.0.
+
+- **Each place by where it lies.** In a world with Climate Zones, Seasons
+  works out every place's year from the climate where it lies (its mean
+  temperature and how far it swings through the year), not from its biome
+  alone. Dynamic Leaves goes by that year: two oaks in plains, one in a cold
+  place far north and one in a mild place near spawn, go bare on different
+  days. The bare blocks of the server, the look of leaves in the players'
+  games, the leaves that fall, and the rest of Dynamic Trees' trees all go by
+  it. A place's climate is the same for a whole chunk.
+- **What stays by the biome.** A place whose biome keeps its own year does as
+  before: snowy biomes are bare all year wherever they lie, places without a
+  winter keep their leaves. A world without Climate Zones goes by its biomes
+  exactly as in 0.9.0.
+- **A player's game that has not got a far place's climate yet** draws it by
+  its biome for a moment; Seasons sends the climate of the land around a
+  player as they move, and the leaves are drawn again when it comes.
+- `/dynamicleaves status` says where the leaves stand at your own place.
+- For developers: `LeafYears.at(biome, x, z)` and `LeafClock.moment(biome,
+  x, z)` give the year and moment of a place; the old by-biome questions are
+  still there. A clock in a world with a climate by position never says that
+  every place is in full leaf, since a place of any climate can turn up.
+- Built with Seasons 0.20.0 in `libs`.
+
 ## 0.9.0
 
 How leaves shrink and grow, reworked after the 0.7.1 playtest. coolcritter22

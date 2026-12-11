@@ -5,6 +5,7 @@ import io.github.superveryfastcar.calendar.api.Season;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.util.PosHash;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -101,6 +102,14 @@ public final class LeafClock {
     @Nullable
     private final Map<Biome, LeafMoment> byBiome;
 
+    /**
+     * Where each leaf year of a climate by position stands at this step,
+     * filled the first time a place of that climate is asked about. Never
+     * changed once in use: a new entry makes a new map, which is swapped
+     * in. Compared by identity of the leaf year.
+     */
+    private volatile Reference2ObjectOpenHashMap<LeafYear, LeafMoment> byPlaceYear = new Reference2ObjectOpenHashMap<>();
+
     /** Whether every place is in full leaf, and whether leaves fall anywhere. */
     private final boolean allFull;
     private final boolean falling;
@@ -160,6 +169,13 @@ public final class LeafClock {
                 fall |= moment.falling();
             }
             this.byBiome = map;
+        }
+        if (years.byPosition()) {
+            // A climate by position: places of any climate can turn up,
+            // and their years are only made when first asked for, so
+            // nothing can be said about every place at once.
+            full = false;
+            fall = true;
         }
         this.allFull = full;
         this.falling = fall;
@@ -262,6 +278,49 @@ public final class LeafClock {
         return byBiome.get(biome);
     }
 
+    /**
+     * Where a place stands in its leaf year at this step: in a world with
+     * a climate by position the moment of the place's own climate
+     * ({@link LeafYears#at}), everywhere else the moment of its biome
+     * ({@link #moment(Biome)}). In such a world the year of a place is the
+     * same for all blocks of a chunk, so a caller may ask with any block
+     * of the chunk.
+     *
+     * @param biome  a biome of the side the leaf years were made for, at the place
+     * @param blockX the place
+     * @param blockZ the place
+     * @return its moment, or null if it has no winter
+     */
+    @Nullable
+    public LeafMoment moment(Biome biome, int blockX, int blockZ) {
+        if (byBiome == null || !years.byPosition()) {
+            return moment(biome);
+        }
+        LeafYear year = years.at(biome, blockX, blockZ);
+        if (year == null) {
+            return null;
+        }
+        LeafMoment moment = byBiome.get(biome);
+        if (moment != null && years.of(biome) == year) {
+            return moment;
+        }
+        return momentOf(year);
+    }
+
+    /** Where a leaf year of a climate by position stands at this step; worked out once per year and clock. */
+    private LeafMoment momentOf(LeafYear year) {
+        LeafMoment moment = byPlaceYear.get(year);
+        if (moment == null) {
+            moment = year.momentAt(sinceSpring);
+            synchronized (this) {
+                Reference2ObjectOpenHashMap<LeafYear, LeafMoment> next = new Reference2ObjectOpenHashMap<>(byPlaceYear);
+                next.put(year, moment);
+                byPlaceYear = next;
+            }
+        }
+        return moment;
+    }
+
     /** Where a place whose seasons are the calendar's stands at this step. */
     public LeafMoment calendarMoment() {
         return moments[0];
@@ -269,7 +328,9 @@ public final class LeafClock {
 
     /**
      * Whether every leaf spot everywhere is in full leaf at this step: the
-     * summer of every place, or shedding is switched off.
+     * summer of every place, or shedding is switched off. Always false in
+     * a world with a climate by position, where a place of any climate
+     * can turn up.
      */
     public boolean allFull() {
         return allFull;
@@ -279,7 +340,8 @@ public final class LeafClock {
      * Whether leaves are falling somewhere at this step: some place is in
      * the window at the end of its autumn. Spots of a tree whose turn has
      * not come are still in full leaf, and those that are done are bare;
-     * this says only that somewhere leaves are coming down.
+     * this says only that somewhere leaves are coming down. Always true in
+     * a world with a climate by position.
      */
     public boolean falling() {
         return falling;
@@ -301,6 +363,16 @@ public final class LeafClock {
         for (int i = 0; i < moments.length; i++) {
             LeafMoment mine = moments[i];
             LeafMoment theirs = other.moments[i];
+            if (mine.phase() != theirs.phase() || mine.changing() && step != other.step) {
+                return true;
+            }
+        }
+        // The climates by position met so far (both clocks read the same
+        // set of years, so the same list). A climate not met yet has
+        // nothing drawn from it that could be out of date.
+        for (LeafYear year : years.placeYears()) {
+            LeafMoment mine = momentOf(year);
+            LeafMoment theirs = other.momentOf(year);
             if (mine.phase() != theirs.phase() || mine.changing() && step != other.step) {
                 return true;
             }

@@ -913,7 +913,7 @@ public final class DevSelfTest {
         LeafClock clock = ClientLeafClock.clock();
         Holder<Biome> sceneBiome = level.getNoiseBiome(OAK_MIDDLE.getX() >> 2, OAK_MIDDLE.getY() >> 2, OAK_MIDDLE.getZ() >> 2);
         Biome biome = sceneBiome.value();
-        LeafMoment here = clock == null ? null : clock.moment(biome);
+        LeafMoment here = clock == null ? null : clock.moment(biome, OAK_MIDDLE.getX(), OAK_MIDDLE.getZ());
         expect(name + ": the leaf clock has the scene's place (" + sceneBiome.getRegisteredName() + ") at the right part of its year ("
                 + clock + ", " + here + ")", here != null && here.phase() == time.phase);
         // The server reads the same years of the places as the player's game, so both see the scene the same.
