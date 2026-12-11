@@ -335,7 +335,7 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
             if (Recipe.plane(recipe, Recipe.PLANE_Z)) {
                 addAll(cutout, plane(picture, 2, variant + 1 & 3));
             }
-            if (sprites.card(picture) != null) {
+            if (sprites.card(picture) != null && QuadMaker.DEV_CARDS) {
                 for (int index = 0; index < Recipe.cards(recipe); index++) {
                     addAll(cutout, card(picture, variant, index));
                 }
@@ -397,6 +397,10 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
             for (Direction side : DIRECTIONS) {
                 quads.add((floor & 1 << side.ordinal()) != 0 ? floor(side) : box[side.ordinal()]);
             }
+            // Look test: planes through the middle of the box, if switched on (QuadMaker's knobs).
+            for (int extra = Recipe.FACES_PER_BOX; extra < box.length; extra++) {
+                quads.add(box[extra]);
+            }
             int bark = 0;
             Direction grow = Recipe.twig(recipe);
             if (grow != null && sprites.bark() != null) {
@@ -411,7 +415,8 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         private BakedQuad[] box(int size, int free) {
             BakedQuad[][] row = boxes[size];
             if (row[free] == null) {
-                row[free] = QuadMaker.leafBox(sprites.leaf(LeafPicture.FULL), size, free, tint);
+                row[free] = QuadMaker.leafBox(sprites.leaf(LeafPicture.FULL),
+                        sprites.leaf(QuadMaker.DEV_BACK ? LeafPicture.BACK : LeafPicture.FULL), size, free, tint);
             }
             return row[free];
         }
@@ -434,7 +439,7 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         private BakedQuad[] plane(LeafPicture picture, int axis, int turn) {
             BakedQuad[][] row = planes[picture.ordinal()][axis];
             if (row[turn] == null) {
-                row[turn] = QuadMaker.plane(sprites.leaf(picture), axis, turn, tint);
+                row[turn] = QuadMaker.plane(sprites.leaf(QuadMaker.DEV_BACK ? LeafPicture.BACK : picture), axis, turn, tint);
             }
             return row[turn];
         }

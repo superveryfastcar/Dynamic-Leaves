@@ -26,7 +26,14 @@ public enum LeafPicture {
     YOUNG("_dynamicleaves_young", null),
 
     /** Half-grown leaves: nearly all there, a little lighter than grown ones. */
-    HALF("_dynamicleaves_half", null);
+    HALF("_dynamicleaves_half", null),
+
+    /**
+     * The leaf texture with its holes filled in a darker shade of its own
+     * color: the leaves deeper inside, for the planes inside a leaf block.
+     * Nothing can be seen through it. (Look test, 2026-12-10.)
+     */
+    BACK("_dynamicleaves_back", null);
 
     private static final LeafPicture[] VALUES = values();
 

@@ -388,6 +388,10 @@ public final class ShapeRules {
     /** Outer faces, one card, one inner plane, a second card on a tip: as far as they fit under the limit. */
     private static int bushy(int recipe, int open, int openCount, int variant, ShapeSettings settings) {
         int result = recipe | Recipe.FACES_BIT;
+        if ("0".equals(System.getenv("DL_CARDS"))) {
+            // Look test (2026-12-10): no cards, and every block with an open side gets its one plane, whatever the budget.
+            return openCount == 0 ? result : result | onePlane(open, variant);
+        }
         int room = settings.maxFaces() - openCount;
         int cards = 0;
         if (room >= Recipe.FACES_PER_CARD) {

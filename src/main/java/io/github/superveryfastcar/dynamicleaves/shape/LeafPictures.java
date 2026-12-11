@@ -105,10 +105,47 @@ public final class LeafPictures {
                 return thinned(pixels, order, shares.last());
             case YOUNG:
                 return lightened(thinned(pixels, order, shares.youngGone()), shares.youngLight());
+            case BACK:
+                return filled(pixels);
             case HALF:
             default:
                 return lightened(thinned(pixels, order, shares.halfGone()), shares.halfLight());
         }
+    }
+
+    /** How dark the filling of {@link LeafPicture#BACK} is, as a share of the average color of the leaves. */
+    private static final float FILL_SHADE = 0.6F;
+
+    /**
+     * The picture with every hole filled: where the texture shows nothing,
+     * a darker shade of the average color of its leaves. The leaves
+     * themselves stay as they are.
+     *
+     * @param pixels the leaf texture; not changed
+     * @return the new pixels, none of them see-through
+     */
+    private static int[] filled(int[] pixels) {
+        long[] sum = new long[3];
+        int count = 0;
+        for (int pixel : pixels) {
+            if (pixel >>> 24 >= 128) {
+                sum[0] += pixel & 255;
+                sum[1] += pixel >>> 8 & 255;
+                sum[2] += pixel >>> 16 & 255;
+                count++;
+            }
+        }
+        int fill = 255 << 24;
+        if (count > 0) {
+            for (int channel = 0; channel < 3; channel++) {
+                fill |= Math.round(sum[channel] * FILL_SHADE / count) << 8 * channel;
+            }
+        }
+        int[] made = new int[pixels.length];
+        for (int i = 0; i < pixels.length; i++) {
+            made[i] = pixels[i] >>> 24 >= 128 ? pixels[i] | 255 << 24 : fill;
+        }
+        return made;
     }
 
     /**

@@ -37,6 +37,28 @@ final class QuadMaker {
     /** How far apart, across and down the bark picture, the strips of the thinner twigs lie. */
     private static final int BARK_STEP = 4;
 
+    // LOOK TEST KNOBS (2026-12-10, not for a release): read once from the environment so that
+    // one build can take pictures of several ways to light and lay the leaf pictures.
+    /** Whether the outer faces of whole blocks are turned per block (the old way) or all lie the same way. */
+    static final boolean DEV_TURN = !"0".equals(System.getenv("DL_TURN"));
+    /** How bright the pieces inside a leaf block are drawn, 0 to 1, or below 0 for the game's own soft shadows. */
+    static final float DEV_INNER = knob("DL_INNER", -1.0F);
+    /** How bright a floor is drawn: the face of a whole block under a leaf box. */
+    static final float DEV_FLOOR = knob("DL_FLOOR", 1.0F);
+    /** Whether a leaf box gets planes through its middle, like a whole block. */
+    static final boolean DEV_BOX_PLANES = "1".equals(System.getenv("DL_BOXPLANES"));
+
+    /** Whether whole blocks carry their slanted leaf cards. */
+    static final boolean DEV_CARDS = !"0".equals(System.getenv("DL_CARDS"));
+
+    /** Whether the planes inside a leaf block show the filled picture, which nothing can be seen through. */
+    static final boolean DEV_BACK = "1".equals(System.getenv("DL_BACK"));
+
+    private static float knob(String name, float standard) {
+        String value = System.getenv(name);
+        return value == null || value.isEmpty() ? standard : Float.parseFloat(value);
+    }
+
     private QuadMaker() {
     }
 
@@ -58,6 +80,9 @@ final class QuadMaker {
             case WEST -> new Vector3f[] {at(0, 0, 0), at(0, 0, 16), at(0, 16, 16), at(0, 16, 0)};
             case EAST -> new Vector3f[] {at(16, 0, 16), at(16, 0, 0), at(16, 16, 0), at(16, 16, 16)};
         };
+        if (!DEV_TURN) {
+            turn = 0;
+        }
         float[] u = new float[4];
         float[] v = new float[4];
         for (int i = 0; i < 4; i++) {
@@ -93,9 +118,11 @@ final class QuadMaker {
             backU[i] = PICTURE_U[3 - i + turn & 3];
             backV[i] = PICTURE_V[3 - i + turn & 3];
         }
+        boolean own = DEV_INNER >= 0.0F;
+        float bright = own ? DEV_INNER : 1.0F;
         return new BakedQuad[] {
-                quad(sprite, corners, u, v, tint, true, true),
-                quad(sprite, new Vector3f[] {corners[3], corners[2], corners[1], corners[0]}, backU, backV, tint, true, true)};
+                quad(sprite, corners, u, v, tint, true, !own, bright),
+                quad(sprite, new Vector3f[] {corners[3], corners[2], corners[1], corners[0]}, backU, backV, tint, true, !own, bright)};
     }
 
     /**
@@ -263,7 +290,7 @@ final class QuadMaker {
      * @param tint   the tint number of the leaf block's own faces
      * @return six faces, in the order of {@link Direction#ordinal()}
      */
-    static BakedQuad[] leafBox(TextureAtlasSprite sprite, int size, int free, int tint) {
+    static BakedQuad[] leafBox(TextureAtlasSprite sprite, TextureAtlasSprite inside, int size, int free, int tint) {
         float[] lo = new float[3];
         float[] hi = new float[3];
         for (Direction.Axis axis : Direction.Axis.values()) {
@@ -285,11 +312,28 @@ final class QuadMaker {
                 hi[index] = lo[index] + size;
             }
         }
-        BakedQuad[] faces = new BakedQuad[6];
+        java.util.List<BakedQuad> faces = new java.util.ArrayList<>(12);
         for (Direction side : DIRECTIONS) {
-            faces[side.ordinal()] = inPlace(sprite, side, lo, hi, tint);
+            faces.add(inPlace(sprite, side, lo, hi, tint, 1.0F));
         }
-        return faces;
+        if (DEV_BOX_PLANES) {
+            // Like a whole block: a plane through the middle of the box across every axis on which it is thick enough.
+            float inner = DEV_INNER >= 0.0F ? DEV_INNER : 1.0F;
+            for (Direction.Axis axis : Direction.Axis.values()) {
+                int index = axis.ordinal();
+                if (hi[index] - lo[index] < 8.0F) {
+                    continue;
+                }
+                float middle = (float) Math.floor((lo[index] + hi[index]) / 2.0F);
+                float[] upTo = hi.clone();
+                upTo[index] = middle;
+                float[] from = lo.clone();
+                from[index] = middle;
+                faces.add(inPlace(inside, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE), lo, upTo, tint, inner));
+                faces.add(inPlace(inside, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE), from, hi, tint, inner));
+            }
+        }
+        return faces.toArray(new BakedQuad[0]);
     }
 
     /**
@@ -309,7 +353,7 @@ final class QuadMaker {
         float plane = side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 16.0F : 0.0F;
         lo[axis] = plane;
         hi[axis] = plane;
-        return inPlace(sprite, side.getOpposite(), lo, hi, tint);
+        return inPlace(sprite, side.getOpposite(), lo, hi, tint, DEV_FLOOR);
     }
 
     /**
@@ -326,7 +370,7 @@ final class QuadMaker {
      * @param lo   where the box starts along x, y and z, in pixels
      * @param hi   where it ends
      */
-    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint) {
+    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint, float bright) {
         float[][] points = corners(side, lo, hi);
         Vector3f[] corners = new Vector3f[4];
         float[] u = new float[4];
@@ -364,7 +408,7 @@ final class QuadMaker {
                 }
             }
         }
-        return quad(sprite, corners, u, v, tint, true, false);
+        return quad(sprite, corners, u, v, tint, true, false, bright);
     }
 
     /**
@@ -513,6 +557,13 @@ final class QuadMaker {
      */
     private static BakedQuad quad(TextureAtlasSprite sprite, Vector3f[] corners, float[] u, float[] v,
                                   int tint, boolean shade, boolean occlusion) {
+        return quad(sprite, corners, u, v, tint, shade, occlusion, 1.0F);
+    }
+
+    /** One face, drawn at a share of its brightness (look test, see the knobs at the top). */
+    private static BakedQuad quad(TextureAtlasSprite sprite, Vector3f[] corners, float[] u, float[] v,
+                                  int tint, boolean shade, boolean occlusion, float bright) {
+        int level = Math.round(255.0F * Math.max(0.0F, Math.min(1.0F, bright)));
         Vector3f normal = new Vector3f(corners[1]).sub(corners[0]).cross(new Vector3f(corners[2]).sub(corners[0])).normalize();
         QuadBakingVertexConsumer baker = new QuadBakingVertexConsumer();
         baker.setSprite(sprite);
@@ -522,7 +573,7 @@ final class QuadMaker {
         baker.setDirection(Direction.getNearest(normal.x, normal.y, normal.z));
         for (int i = 0; i < 4; i++) {
             baker.addVertex(corners[i].x, corners[i].y, corners[i].z)
-                    .setColor(255, 255, 255, 255)
+                    .setColor(level, level, level, 255)
                     .setUv(sprite.getU(u[i] / 16.0F), sprite.getV(v[i] / 16.0F))
                     .setUv2(0, 0)
                     .setNormal(normal.x, normal.y, normal.z);
