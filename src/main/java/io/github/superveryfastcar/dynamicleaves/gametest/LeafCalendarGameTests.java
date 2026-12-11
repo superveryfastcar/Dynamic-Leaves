@@ -740,9 +740,9 @@ public final class LeafCalendarGameTests {
         BlockPos.MutableBlockPos holder = new BlockPos.MutableBlockPos();
         int nextToLeaves = Surround.read(level, leaf, state, holder, (other, a, b, c) -> Surround.LEAVES);
         int nextToNothing = Surround.read(level, leaf, state, holder, (other, a, b, c) -> Surround.NOTHING);
-        check(Surround.heart(nextToLeaves) == Direction.EAST && Surround.isOpen(nextToLeaves, Direction.EAST)
+        check(Surround.heart(nextToLeaves) == Direction.EAST && !Surround.isOpen(nextToLeaves, Direction.EAST)
                         && !Surround.heartBare(nextToLeaves) && !Surround.supportBare(nextToLeaves),
-                "a thinned neighbor toward the heart no longer covers, but still has leaves to sit against");
+                "a neighbor toward the heart with fewer leaves still covers the side between them and has leaves to lean on");
         check(Surround.heart(nextToNothing) == Direction.EAST && Surround.heartBare(nextToNothing) && Surround.supportBare(nextToNothing),
                 "a neighbor toward the heart without leaves is told apart");
         check(!Surround.heartBare(Surround.read(level, leaf, state)) && !Surround.isOpen(Surround.read(level, leaf, state), Direction.EAST),

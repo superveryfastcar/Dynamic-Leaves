@@ -169,7 +169,8 @@ public final class Surround {
                 }
             } else {
                 covered = other.isSolidRender(level, near);
-                if (!covered && TreeHelper.isBranch(other)) {
+                // A trunk so thick that it fills its block covers the side and is wood all the same: twigs grow away from it.
+                if (TreeHelper.isBranch(other)) {
                     woodSides |= 1 << direction.ordinal();
                     if (wood == 0) {
                         wood = 1 + direction.ordinal();

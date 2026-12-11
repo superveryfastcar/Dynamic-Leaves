@@ -3,6 +3,64 @@
 All notable changes to Dynamic Leaves (called Foliage up to 0.6.0), newest first. The version numbers are
 explained in the README under "Versions".
 
+## 0.9.0
+
+How leaves shrink and grow, reworked after the 0.7.1 playtest. coolcritter22
+turned down the look of 2026-12-06 ("the leaf textures look terrible") and set
+these rules (2026-12-10 and 2026-12-11), which this version follows:
+
+- **A leaf block in full leaf is the game's own again.** "Regular leaves are
+  good as they are, we just need to sort out the small ones." A leaf block in
+  full leaf is drawn by the model Dynamic Trees gives it, exactly as in a game
+  without Dynamic Leaves. The shapes (shell, bushy, tufts, mixed) with their
+  outer faces, leaf planes, round leaf cards and clumps are gone, and so is
+  the shape choice.
+- **Fewer leaves show by size and color only.** While leaves fall or come
+  back, a leaf spot is drawn smaller: one box of the same leaf picture, the
+  pixels at the same places as on a whole block and as bright, never a
+  thinned, see-through or lightened picture. The made pictures of thinned,
+  last, young and half-grown leaves are gone, and so is the atlas source that
+  made them (`dynamicleaves:leaf_parts`): a resource pack or mod that listed
+  its leaves there for Dynamic Leaves should drop that file. Buds use the
+  plain leaf picture.
+- **Leaves grow strictly outward.** Of two leaf spots that touch, the one
+  further out is never the larger: a crown shrinks from its edge inward and
+  grows back from its branches outward. The layers of a crown take turns
+  instead of overlapping, and the innermost one, right at the branches, which
+  is most of a crown, takes half of a tree's days (coolcritter22's pick:
+  "inner leaves get half the days"). New world setting `innerShare` (0.5);
+  `spotShare` and `depthWeight` are gone.
+- **Small leaf spots connect.** A smaller leaf spot reaches the side of its
+  block wherever a neighbor gives it something to lean on (a leaf block with
+  leaves, a branch, a full block, snow on top), so small spots side by side
+  are one shape. Its faces in the sides of its block take the game's soft
+  shadows, as a whole block's do, so that the dark between leaves is the same
+  as in any crown.
+- **Leaves are never smaller than half a block** ("the super small ones
+  should probably only be reserved for buds"). The sizes of the leaf spots
+  are 8 to 14 pixels; the defaults are 14, 12 and 8 in autumn and 8 and 12 in
+  spring. Buds (3 to 8) are the only smaller leaves.
+- A face of a leaf box that is drawn back from the side of its block lies an
+  eighth of a pixel in from its pixel, so it never shares a plane with the
+  small branch that stands in it under the last and first leaves (two faces
+  in one plane flicker). A game test checks every size, every set of joined
+  sides and every small branch.
+
+**What it costs.** In summer every leaf block is the game's again, with the
+game's 6 faces, where the shapes drew about 4 per leaf block of a full crown
+(they left out the faces between leaf blocks). That saving is given up for
+the game's own look. While leaves fall or come back, no leaf spot is drawn
+from more faces of leaves than 6.
+
+**Settings.** The look settings `shape`, `fastLeaves`, `maxFaces`,
+`tipSides`, `clumpSides`, `cardWidth`, `cardHeight`, `tuftSize`, `tipSize` and
+`clumpSize` are gone, and the sizes `fallSize`, `lastSize`, `firstSize` and
+`halfSize` now go from 8 to 14. In the world settings `spotShare` and
+`depthWeight` are gone and `innerShare` is new. Both files are rewritten once
+when the game starts (the log says "Correcting"): the values that are left
+stay, and NeoForge keeps a copy of the old file. A file with sizes under 8
+gets 8.
+
 ## 0.8.4
 
 Fixes from the 0.7.1 playtest (2026-12-02).

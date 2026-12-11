@@ -1096,6 +1096,42 @@ place (`noWinterMeansNoSeasons`, `eachPlaceHasItsOwnSeason`,
 player's game and the server cut every place's year the same way and that
 the scene's place is where each look expects it.
 
+### 0.9.0 as built (2026-12-11): the game's own leaf blocks, smaller leaf boxes
+
+coolcritter22 turned down the 2026-12-06 look of the year (thinned and lightened
+leaf pictures, inner planes, cards) on 2026-12-10 and set the rules that are now
+in the class notes of `shape/ShapeRules`: a leaf block in full leaf is the game's
+own, fewer leaves show by size and color only, strictly outward, small spots
+connect, never smaller than half a block (only buds). Notes, pictures and the
+look test scripts of the rework are in the modpack's project files
+(`playtest-0.7.1/designs/leaf-look-v2/`).
+
+**Built.** `LeafLook.recipe` and `ShapeRules.recipe` give `Recipe.NONE` for a
+block in full leaf, and `LeafModel` hands it to the wrapped model. Any smaller
+leaf spot is one leaf box (`Recipe.box`), joined on covered sides, wood sides
+and the top under snow, laid out by `ShapeRules.boxBounds`; its faces show the
+picture where a whole block shows it, a face in the side of the block takes
+soft shadows and a drawn-back one does not. Drawn-back faces sit an eighth of a
+pixel in (`ShapeRules.DRAWN_BACK`), off the quarter pixels of the mini branch,
+which stands inside the box under the last and first leaves. `LeafClock.spot`
+goes shell by shell without overlap; the innermost shell takes `innerShare`
+(0.5) of a tree's stretch.
+
+**Removed.** `LeafShape` and the shapes, `LeafPicture`, `LeafPictures`,
+`LeafThinning`, `CardPicture`, `PictureShares`, the atlas source
+`client/sprite/LeafPartsSource` with `CoverageKeepingContents` and the atlas
+file, cards, planes, floors, clumps and sticks in `QuadMaker` and `Recipe`, the
+held/tip/sheltered bits of `Surround`, and the settings `shape`, `fastLeaves`,
+`maxFaces`, `tipSides`, `clumpSides`, `cardWidth`, `cardHeight`, `tuftSize`,
+`tipSize`, `clumpSize`, `spotShare`, `depthWeight`.
+
+**Tests.** `DynamicLeavesGameTests` rewritten for recipes with boxes and buds,
+`leafBoxesNeverMeetATwig` (new), the year of real trees (full leaf is the
+game's, at most 6 faces of leaves); `LeafCalendarGameTests.piecesAtEveryStage`
+and `bareNeighborsOpenSides` for the new rules, `spotsGoInOrder` for the
+shells' turns, `leavesGrowStrictlyOutward` (new). Cost: in summer the game's 6
+faces per leaf block again, where the shapes drew about 4.
+
 ## Tests
 
 - **Game tests** (`./gradlew runGameTestServer`): the rules as pure checks,

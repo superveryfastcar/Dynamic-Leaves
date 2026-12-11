@@ -1187,9 +1187,17 @@ public final class DevSelfTest {
 
     /**
      * The checks of a look in summer: every leaf block is the game's own,
-     * a plain cube of six faces, whatever the graphics setting.
+     * a plain cube of six faces. Sodium with leaves that are not
+     * see-through asks the model only for the faces that are not hidden
+     * by a neighbor, as it does for any solid block, so fewer are counted
+     * there: the game's own model, drawn as Sodium always draws it.
      */
     private static void checkSummerShot(Shot current, double faces) {
+        if (SODIUM && !current.fancy()) {
+            expect(String.format(Locale.ROOT, "%s: the game's own leaf blocks, of which Sodium leaves out the hidden faces (%.2f per leaf block)",
+                    current.name(), faces), faces > 0.5 && faces < 6.0);
+            return;
+        }
         expect(String.format(Locale.ROOT, "%s: the game's own 6 faces per leaf block (%.2f)", current.name(), faces), faces > 5.0 && faces <= 6.0);
     }
 

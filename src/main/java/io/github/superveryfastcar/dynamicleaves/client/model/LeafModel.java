@@ -292,16 +292,19 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
             List<BakedQuad> quads = new ArrayList<>(Recipe.FACES_PER_BUD + MiniBranch.faceCount(MiniBranch.FLUSH, MiniBranch.MAX_FORKS));
             Direction grow = Recipe.twig(recipe);
             int bark = 0;
-            if (grow != null && sprites.bark() != null) {
+            if (grow != null) {
                 int base = Recipe.twigBase(recipe);
                 int variant = Recipe.variant(recipe);
                 int bud = Recipe.bud(recipe);
+                // The bud sits where the end of the main twig is, also on a tree whose bark is not known.
                 if (bud != 0) {
                     addAll(quads, bud(bud, grow, MiniBranch.tuftEnd(base, variant, bud, MiniBranch.upright(grow))));
                 }
-                bark = -quads.size();
-                addAll(quads, branch(grow, base, variant, settings.twigForks()));
-                bark += quads.size();
+                if (sprites.bark() != null) {
+                    bark = -quads.size();
+                    addAll(quads, branch(grow, base, variant, settings.twigForks()));
+                    bark += quads.size();
+                }
             }
             return new Built(recipe, quads.isEmpty() ? NOTHING : List.copyOf(quads), bark);
         }

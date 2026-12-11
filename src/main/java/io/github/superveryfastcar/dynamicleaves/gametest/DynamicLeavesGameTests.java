@@ -811,7 +811,9 @@ public final class DynamicLeavesGameTests {
                     check((Surround.woodSides(around) & bit(wood)) != 0, "the branch is one of the sides a leaf box leans on, at " + leaf);
                 } else {
                     for (Direction side : DIRECTIONS) {
-                        check(!TreeHelper.isBranch(level.getBlockState(leaf.relative(side))), "a branch next to a leaf block is noticed, at " + leaf);
+                        BlockState other = level.getBlockState(leaf.relative(side));
+                        check(!TreeHelper.isBranch(other), "a branch next to a leaf block is noticed, at " + leaf + " " + side + " of the " + species
+                                + ": " + other + (other.isSolidRender(level, leaf.relative(side)) ? " (a full block)" : ""));
                     }
                     check(Surround.woodSides(around) == 0, "no branch to lean on where there is none, at " + leaf);
                     Direction heart = Surround.heart(around);
@@ -871,10 +873,14 @@ public final class DynamicLeavesGameTests {
                     long faces = 0;
                     int bare = 0;
                     int twigsNow = 0;
+                    String notBare = "";
                     for (int i = 0; i < count; i++) {
                         BlockPos leaf = leaves.get(i);
                         LeafStage stage = look.stage(clock, level, states[i], leaf.getX(), leaf.getY(), leaf.getZ());
                         int recipe = look.recipe(shape, clock, level, level, leaf, states[i]);
+                        if (stage != LeafStage.BARE && notBare.isEmpty()) {
+                            notBare = ", for one " + stage + " at " + leaf + " with supply number " + Surround.depth(states[i]);
+                        }
                         if (!sheds || clock.allFull()) {
                             check(stage == LeafStage.FULL, "in full leaf, at " + leaf + ": " + when);
                         }
@@ -905,7 +911,7 @@ public final class DynamicLeavesGameTests {
                     }
                     double perBlock = faces / (double) count;
                     if (step >= winterStart) {
-                        check(!sheds || bare == count, "in winter every leaf block of a tree that sheds is bare: " + when);
+                        check(!sheds || bare == count, "in winter every leaf block of a tree that sheds is bare: " + when + ", " + bare + " of " + count + notBare);
                         winterFaces = perBlock;
                         twigs = twigsNow;
                     }
