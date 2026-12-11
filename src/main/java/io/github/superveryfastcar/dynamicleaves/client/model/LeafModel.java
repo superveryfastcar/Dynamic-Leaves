@@ -3,9 +3,8 @@ package io.github.superveryfastcar.dynamicleaves.client.model;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.client.ClientLeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
-import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.MiniBranch;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
@@ -30,9 +29,11 @@ import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.model.data.ModelProperty;
 
 /**
- * Draws one kind of Dynamic Trees leaves in the shape the player chose and
- * at the stage of the leaf calendar each leaf block is at. It wraps the
- * leaf block's own model and takes its place in the game.
+ * Draws one kind of Dynamic Trees leaves at the stage of the leaf
+ * calendar each leaf block is at. It wraps the leaf block's own model and
+ * takes its place in the game. A leaf block in full leaf is handed to the
+ * wrapped model and looks exactly as without this mod; only a spot with
+ * fewer leaves, or none, is drawn here.
  *
  * <h2>How a leaf block is drawn</h2>
  * The game asks a model twice per block while it builds a chunk:
@@ -42,12 +43,12 @@ import net.neoforged.neoforge.client.model.data.ModelProperty;
  *       the stage of the leaf calendar it is at, its six neighbors
  *       ({@link Surround}) and from them the pieces it gets (a
  *       {@link Recipe}, decided by {@link ShapeRules}). It hands back the
- *       finished faces of that recipe as a note for step 2.</li>
+ *       finished faces of that recipe as a note for step 2, or no note
+ *       at all for a block in full leaf.</li>
  *   <li>{@link #getQuads} is asked seven times, once per side of the block
- *       and once for "no side". It answers the six sides with nothing and
- *       gives all faces of the recipe in the last answer. Faces toward
- *       covered sides are simply not in the recipe, so the game does not
- *       have to work out what is hidden.</li>
+ *       and once for "no side". With a note it answers the six sides with
+ *       nothing and gives all faces of the recipe in the last answer.
+ *       Without one it hands the question to the wrapped model.</li>
  * </ol>
  *
  * <h2>Speed</h2>
@@ -59,10 +60,16 @@ import net.neoforged.neoforge.client.model.data.ModelProperty;
  * changes, the leaf calendar costs nothing at all.
  *
  * <h2>When the model steps aside</h2>
- * With the shape set to "plain", a leaf block in full leaf is drawn by the
- * model this one wraps. Anything that asks for faces without step 1 (a
- * leaf block drawn in a hand, by another mod, as a falling block) also gets
- * the wrapped model's answer.
+ * A leaf block in full leaf is drawn by the model this one wraps, so for
+ * most of the year this model does nothing but ask the leaf calendar.
+ * Anything that asks for faces without step 1 (a leaf block drawn in a
+ * hand, by another mod, as a falling block) also gets the wrapped model's
+ * answer.
+ *
+ * <h2>Fast graphics</h2>
+ * Where leaves cannot be see-through (the game's "fast" graphics), a leaf
+ * box shows its picture filled, as the game shows its own leaf blocks
+ * there, and the faces are the same either way.
  *
  * <h2>Bare blocks</h2>
  * The bare block of a kind of leaves ({@link BareLeavesBlock}) is drawn by
@@ -78,7 +85,7 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
     /**
      * A note for step 2 on a bare block: "draw this one as a whole leaf
      * block, with the model that is wrapped". Set when the leaf calendar
-     * has the spot in full leaf and the shape is "plain".
+     * has the spot in full leaf.
      */
     private static final ModelProperty<Boolean> WHOLE = new ModelProperty<>();
     private static final ModelData WHOLE_DATA = ModelData.of(WHOLE, Boolean.TRUE);
@@ -197,22 +204,17 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
             }
             List<BakedQuad> quads = super.getQuads(state, side, rand, data, renderType);
             if (LeafModels.COUNTING) {
-                LeafModels.count(side == null, quads.size(), 0, 0);
+                LeafModels.count(side == null, quads.size(), 0);
             }
             return quads;
         }
         if (side != null) {
             return NOTHING;
         }
-        // Where leaves cannot be see-through (the game's "fast" graphics)
-        // only the pieces are drawn that are solid things: see Built.solid.
-        boolean solid = renderType == RenderType.solid();
-        List<BakedQuad> quads = solid ? built.solid : built.cutout;
         if (LeafModels.COUNTING) {
-            LeafModels.count(true, quads.size(), solid ? 0 : Recipe.slantedQuadCount(built.recipe),
-                    solid && Recipe.solidWhole(built.recipe) ? 0 : built.bark);
+            LeafModels.count(true, built.quads.size(), built.bark);
         }
-        return quads;
+        return built.quads;
     }
 
     // ------------------------------------------------------------------
@@ -228,17 +230,8 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         /** The recipe these faces were built from. */
         final int recipe;
 
-        /** The faces where leaves are see-through: all pieces of the recipe. */
-        final List<BakedQuad> cutout;
-
-        /**
-         * The faces where leaves are not see-through (the game's "fast"
-         * graphics): a whole block while the spot is in leaf, after that
-         * the pieces that are solid things (the outer faces while most
-         * leaves are there, the clump, the mini branch) and none of the
-         * flat pictures ({@link Recipe#solidQuadCount}).
-         */
-        final List<BakedQuad> solid;
+        /** All faces of the recipe. */
+        final List<BakedQuad> quads;
 
         /** How many of the faces belong to the mini branch. Only for the self test's counting. */
         final int bark;
@@ -246,10 +239,9 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         /** A ready-made note for step 2 that holds this object. */
         final ModelData data;
 
-        Built(int recipe, List<BakedQuad> cutout, List<BakedQuad> solid, int bark) {
+        Built(int recipe, List<BakedQuad> quads, int bark) {
             this.recipe = recipe;
-            this.cutout = cutout;
-            this.solid = solid;
+            this.quads = quads;
             this.bark = bark;
             this.data = ModelData.of(BUILT, this);
         }
@@ -267,21 +259,12 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
         final RecipeTable<Built> table = new RecipeTable<>();
 
         // The pieces, made on first use. Only touched inside build().
-        // "By picture" is by the number of the LeafPicture the piece shows.
-        /** Outer faces by picture, side and quarter turn. */
-        private final BakedQuad[][][] faces = new BakedQuad[LeafPicture.COUNT][6][4];
-        /** Inner planes by picture, axis and quarter turn. */
-        private final BakedQuad[][][][] planes = new BakedQuad[LeafPicture.COUNT][3][4][];
-        /** Cards by picture, variant and by first or second card. */
-        private final BakedQuad[][][][] cards = new BakedQuad[LeafPicture.CARD_COUNT][Recipe.VARIANTS][2][];
-        /** Clumps by picture, size in pixels and anchor (0 for none, else 1 plus the side's number); six faces each, by side. */
-        private final BakedQuad[][][][] clumps = new BakedQuad[LeafPicture.COUNT][16][7][];
-        /** Tufts (clumps on the end of a mini branch) by picture, size, growing direction and where they end. */
-        private final Map<Integer, BakedQuad[]> tufts = new HashMap<>();
+        /** Leaf boxes by size in pixels and by the sides they are not joined on; six faces each, by side. */
+        private final BakedQuad[][][] boxes = new BakedQuad[16][64][];
+        /** Buds by size, growing direction and where they end. */
+        private final Map<Integer, BakedQuad[]> buds = new HashMap<>();
         /** Mini branches by growing direction, by where they start, by variant and by the number of their thinner twigs. */
         private final BakedQuad[][][][][] branches = new BakedQuad[6][4][Recipe.VARIANTS][MiniBranch.MAX_FORKS + 1][];
-        /** The sticks that carry a clump, by growing direction, by where they start and by the clump's size. */
-        private final BakedQuad[][][][] stems = new BakedQuad[6][4][16][];
 
         Cache(int version, ShapeSettings settings) {
             this.version = version;
@@ -298,119 +281,66 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
             if (built == null) {
                 built = make(recipe);
                 table.put(recipe, built);
+                LeafShade.smallerDrawn();
             }
             return built;
         }
 
         private Built make(int recipe) {
-            int open = Recipe.open(recipe);
-            int variant = Recipe.variant(recipe);
-            LeafStage stage = Recipe.stage(recipe);
-            // The stage picks the pictures; the pieces are the recipe's.
-            LeafPicture picture = LeafPicture.forStage(stage);
-            List<BakedQuad> outer = new ArrayList<>(6);
-            for (Direction side : DIRECTIONS) {
-                if ((open & 1 << side.ordinal()) != 0) {
-                    outer.add(face(picture, side, variant + side.ordinal() & 3));
-                }
+            if (Recipe.boxed(recipe)) {
+                return makeBox(recipe);
             }
-            List<BakedQuad> cutout = new ArrayList<>(12);
-            if (Recipe.faces(recipe)) {
-                cutout.addAll(outer);
-            }
-            // Each plane's picture is turned differently, so that the three do not line up.
-            if (Recipe.plane(recipe, Recipe.PLANE_X)) {
-                addAll(cutout, plane(picture, 0, variant + 2 & 3));
-            }
-            if (Recipe.plane(recipe, Recipe.PLANE_Y)) {
-                addAll(cutout, plane(picture, 1, variant + 3 & 3));
-            }
-            if (Recipe.plane(recipe, Recipe.PLANE_Z)) {
-                addAll(cutout, plane(picture, 2, variant + 1 & 3));
-            }
-            if (sprites.card(picture) != null) {
-                for (int index = 0; index < Recipe.cards(recipe); index++) {
-                    addAll(cutout, card(picture, variant, index));
-                }
-            }
-            // The clump and the mini branch are solid things: they are drawn the same whether leaves are see-through or not.
-            List<BakedQuad> body = new ArrayList<>(26);
-            int clump = Recipe.clump(recipe);
+            // A spot without leaves: its mini branch, with a bud on the end in the days before the first leaves.
+            List<BakedQuad> quads = new ArrayList<>(Recipe.FACES_PER_BUD + MiniBranch.faceCount(MiniBranch.FLUSH, MiniBranch.MAX_FORKS));
             Direction grow = Recipe.twig(recipe);
-            int base = Recipe.twigBase(recipe);
-            if (clump != 0) {
-                LeafPicture clumpPicture = LeafPicture.forClump(stage);
-                if (Recipe.tuft(recipe)) {
-                    addAll(body, tuft(clumpPicture, clump, grow, MiniBranch.tuftEnd(base, variant, clump, MiniBranch.upright(grow))));
-                } else {
-                    Direction anchor = Recipe.anchor(recipe);
-                    BakedQuad[] faces = clump(clumpPicture, clump, anchor);
-                    // The face against a covered side cannot be seen.
-                    boolean hidden = Recipe.clumpFaces(recipe) == 5;
-                    for (Direction side : DIRECTIONS) {
-                        if (!(hidden && side == anchor)) {
-                            body.add(faces[side.ordinal()]);
-                        }
-                    }
-                }
-            }
             int bark = 0;
-            if (grow != null && sprites.bark() != null) {
-                bark = -body.size();
-                addAll(body, Recipe.stemOnly(recipe) ? stem(grow, base, clump)
-                        : branch(grow, base, variant, Recipe.forks(recipe, settings.forks())));
-                bark += body.size();
-            }
-            cutout.addAll(body);
-            List<BakedQuad> solid;
-            if (Recipe.solidWhole(recipe)) {
-                solid = outer;
-            } else {
-                solid = new ArrayList<>(body.size() + 6);
-                if (Recipe.solidOuter(recipe)) {
-                    solid.addAll(outer);
+            if (grow != null) {
+                int base = Recipe.twigBase(recipe);
+                int variant = Recipe.variant(recipe);
+                int bud = Recipe.bud(recipe);
+                // The bud sits where the end of the main twig is, also on a tree whose bark is not known.
+                if (bud != 0) {
+                    addAll(quads, bud(bud, grow, MiniBranch.tuftEnd(base, variant, bud, MiniBranch.upright(grow))));
                 }
-                solid.addAll(body);
+                if (sprites.bark() != null) {
+                    bark = -quads.size();
+                    addAll(quads, branch(grow, base, variant, settings.twigForks()));
+                    bark += quads.size();
+                }
             }
-            return new Built(recipe, List.copyOf(cutout), solid.isEmpty() ? NOTHING : List.copyOf(solid), bark);
+            return new Built(recipe, quads.isEmpty() ? NOTHING : List.copyOf(quads), bark);
         }
 
-        private BakedQuad face(LeafPicture picture, Direction side, int turn) {
-            BakedQuad[] row = faces[picture.ordinal()][side.ordinal()];
-            if (row[turn] == null) {
-                row[turn] = QuadMaker.face(sprites.leaf(picture), side, turn, tint);
+        /**
+         * The faces of a recipe with a leaf box: the box, and the mini
+         * branch if the spot shows one. The picture is the leaf texture of
+         * the block at every stage: a spot shows how many leaves it has by
+         * its size alone.
+         */
+        private Built makeBox(int recipe) {
+            List<BakedQuad> quads = new ArrayList<>(Recipe.FACES_PER_BOX + MiniBranch.faceCount(MiniBranch.DEEP, MiniBranch.MAX_FORKS));
+            addAll(quads, box(Recipe.boxSize(recipe), Recipe.open(recipe)));
+            int bark = 0;
+            Direction grow = Recipe.twig(recipe);
+            if (grow != null && sprites.bark() != null) {
+                bark = -quads.size();
+                addAll(quads, branch(grow, Recipe.twigBase(recipe), Recipe.variant(recipe), settings.twigForks()));
+                bark += quads.size();
             }
-            return row[turn];
+            return new Built(recipe, List.copyOf(quads), bark);
         }
 
-        private BakedQuad[] plane(LeafPicture picture, int axis, int turn) {
-            BakedQuad[][] row = planes[picture.ordinal()][axis];
-            if (row[turn] == null) {
-                row[turn] = QuadMaker.plane(sprites.leaf(picture), axis, turn, tint);
+        private BakedQuad[] box(int size, int free) {
+            BakedQuad[][] row = boxes[size];
+            if (row[free] == null) {
+                row[free] = QuadMaker.leafBox(sprites.leaf(), size, free, tint);
             }
-            return row[turn];
+            return row[free];
         }
 
-        private BakedQuad[] card(LeafPicture picture, int variant, int index) {
-            BakedQuad[][] row = cards[picture.ordinal()][variant];
-            if (row[index] == null) {
-                row[index] = QuadMaker.card(sprites.card(picture), variant, index, settings.cardWidth(), settings.cardHeight(), tint);
-            }
-            return row[index];
-        }
-
-        private BakedQuad[] clump(LeafPicture picture, int size, @Nullable Direction anchor) {
-            int anchorCode = anchor == null ? 0 : 1 + anchor.ordinal();
-            BakedQuad[][] row = clumps[picture.ordinal()][size];
-            if (row[anchorCode] == null) {
-                row[anchorCode] = QuadMaker.clump(sprites.leaf(picture), size, anchor, tint);
-            }
-            return row[anchorCode];
-        }
-
-        private BakedQuad[] tuft(LeafPicture picture, int size, Direction grow, int end) {
-            int key = picture.ordinal() | size << 4 | grow.ordinal() << 8 | end << 12;
-            return tufts.computeIfAbsent(key, k -> QuadMaker.tuft(sprites.leaf(picture), size, grow, end, tint));
+        private BakedQuad[] bud(int size, Direction grow, int end) {
+            int key = size | grow.ordinal() << 4 | end << 8;
+            return buds.computeIfAbsent(key, k -> QuadMaker.bud(sprites.leaf(), size, grow, end, tint));
         }
 
         /**
@@ -428,20 +358,6 @@ public final class LeafModel extends BakedModelWrapper<BakedModel> {
                 row[forks] = quads.toArray(BakedQuad[]::new);
             }
             return row[forks];
-        }
-
-        /**
-         * The stick that carries a clump at the far end of its block: it
-         * ends a pixel inside the clump.
-         *
-         * @param clump the side of the clump in pixels
-         */
-        private BakedQuad[] stem(Direction grow, int base, int clump) {
-            BakedQuad[][] row = stems[grow.ordinal()][base];
-            if (row[clump] == null) {
-                row[clump] = QuadMaker.box(sprites.bark(), MiniBranch.stem(base, 16.0F - clump + 1.0F), grow);
-            }
-            return row[clump];
         }
 
         private void addAll(List<BakedQuad> list, BakedQuad[] piece) {

@@ -13,15 +13,13 @@ import io.github.superveryfastcar.dynamicleaves.client.ClientLeafClock;
 import io.github.superveryfastcar.dynamicleaves.client.fall.FallingLeaves;
 import io.github.superveryfastcar.dynamicleaves.client.fall.LeafBursts;
 import io.github.superveryfastcar.dynamicleaves.client.model.LeafModels;
-import io.github.superveryfastcar.dynamicleaves.client.sprite.LeafPartsSource;
 import io.github.superveryfastcar.dynamicleaves.season.LeafCalendar;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafMoment;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYear;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.WinterTwigs;
@@ -84,16 +82,15 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
  * <p>The automatic tests (the {@code gametest} package) run on a server
  * and can only check the rules. This fills the gap: it shows that the mod
  * loads in a real client (with Sodium, if Sodium is in {@code run/mods}),
- * that the leaf models take the place of Dynamic Trees' own, that every
- * shape is really drawn, how many faces the chunk builder gets per leaf
- * block, and that the trees go through the year: thinner day by day at the
+ * that the leaf models take the place of Dynamic Trees' own, that a leaf
+ * block in full leaf is left to the game, how many faces the chunk builder
+ * gets per leaf block, and that the trees go through the year: thinner day by day at the
  * end of autumn, bare with twigs in winter, in bud and then in leaf again
  * at the start of spring. It checks the bare blocks as a player's game
  * sees them: that every spot holds the block its stage asks for, the same
  * block as on the server, and that the ground under bare crowns has the
- * full light of the sky. It saves pictures of the same scene in every
- * shape and on every day of the two changes for a human to judge the
- * look.</p>
+ * full light of the sky. It saves pictures of the same scene in summer
+ * and on every day of the two changes for a human to judge the look.</p>
  *
  * <p>It does nothing unless the system property
  * {@code dynamicleaves.dev.selfTest} is {@code true} (the Gradle flag above sets
@@ -106,8 +103,8 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
  *   <li>Plants a fixed scene with Dynamic Trees' own command: a big oak, a
  *       birch and a dark oak in front, rows of forest behind them, and one
  *       tree of every other kind off to the east.</li>
- *   <li>Works through its list of looks ({@link #SHOTS}): first every
- *       shape in summer, then the year, day by day. For each one it sets
+ *   <li>Works through its list of looks ({@link #SHOTS}): first summer,
+ *       then the year, day by day. For each one it sets
  *       the date and the look, has the landscape drawn again, waits until
  *       that is done, checks numbers, and saves a picture from some of the
  *       camera spots ({@link #VIEWS}) into the game's {@code screenshots}
@@ -201,7 +198,7 @@ public final class DevSelfTest {
      * One look to check and photograph.
      *
      * @param name     for the log and the pictures' file names
-     * @param settings the shape settings to draw by
+     * @param settings the player's settings to draw by
      * @param fancy    the game's own graphics setting: true for see-through
      *                 leaves ("fancy"), false for leaves that are not ("fast")
      * @param date     the calendar date to show it at
@@ -212,7 +209,7 @@ public final class DevSelfTest {
      *                 for this look; it has to happen on its own because
      *                 the date changed
      * @param tracked  true for the looks that make up the walk through the
-     *                 year (same shape, one date after another); the checks
+     *                 year (same settings, one date after another); the checks
      *                 compare each with the one before
      */
     private record Shot(String name, ShapeSettings settings, boolean fancy, String date, Time time, int views,
@@ -223,7 +220,7 @@ public final class DevSelfTest {
             return new Shot(name, settings, fancy, SUMMER, Time.FULL, VIEWS.size(), false, false);
         }
 
-        /** A day of the walk through the year, in the mod's own shape. */
+        /** A day of the walk through the year, with the mod's own settings. */
         static Shot day(String date, Time time, int views) {
             return new Shot(date.replace(' ', '-'), ShapeSettings.DEFAULT, true, date, time, views, false, true);
         }
@@ -237,25 +234,15 @@ public final class DevSelfTest {
     private static final String SUMMER = "summer 7";
 
     private static final List<Shot> SHOTS = chosen(List.of(
-            // Every shape, in summer.
-            Shot.summer("plain", ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN), true),
-            Shot.summer("shell", ShapeSettings.DEFAULT.withShape(LeafShape.SHELL), true),
-            Shot.summer("bushy", ShapeSettings.DEFAULT.withShape(LeafShape.BUSHY), true),
-            Shot.summer("tufts", ShapeSettings.DEFAULT.withShape(LeafShape.TUFTS), true),
-            Shot.summer("mixed", ShapeSettings.DEFAULT.withShape(LeafShape.MIXED), true),
-            Shot.summer("mixed-rich", ShapeSettings.DEFAULT.withShape(LeafShape.MIXED).withMaxFaces(ShapeSettings.MAX_FACES), true),
-            Shot.summer("bushy-rich", ShapeSettings.DEFAULT.withShape(LeafShape.BUSHY).withMaxFaces(ShapeSettings.MAX_FACES), true),
-            Shot.summer("tufts-rich", ShapeSettings.DEFAULT.withShape(LeafShape.TUFTS).withMaxFaces(ShapeSettings.MAX_FACES), true),
-            Shot.summer("mixed-fewest-faces", ShapeSettings.DEFAULT.withShape(LeafShape.MIXED).withFastLeaves(true), true),
-            Shot.summer("mixed-fast-graphics", ShapeSettings.DEFAULT.withShape(LeafShape.MIXED), false),
+            // Summer: every leaf block is the game's own.
+            Shot.summer("leaves", ShapeSettings.DEFAULT, true),
+            Shot.summer("fast-graphics", ShapeSettings.DEFAULT, false),
             // The year. With the Calendar mod's 14-day seasons the leaves fall on days 8 to 14 of autumn.
             Shot.day("autumn 7", Time.FULL, 2),
             Shot.day("autumn 8", Time.FALL, 3),
             Shot.day("autumn 9", Time.FALL, 3),
             Shot.day("autumn 10", Time.FALL, 3),
             Shot.day("autumn 11", Time.FALL, 3),
-            Shot.beside("plain", "autumn 11", Time.FALL, ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN), true),
-            Shot.beside("tufts", "autumn 11", Time.FALL, ShapeSettings.DEFAULT.withShape(LeafShape.TUFTS), true),
             Shot.beside("fast-graphics", "autumn 11", Time.FALL, ShapeSettings.DEFAULT, false),
             Shot.day("autumn 12", Time.FALL, 3),
             Shot.day("autumn 13", Time.FALL, 3),
@@ -265,14 +252,12 @@ public final class DevSelfTest {
             Shot.day("winter 1", Time.BARE, VIEWS.size()),
             Shot.beside("more-twigs", "winter 1", Time.BARE, ShapeSettings.DEFAULT.withWinterTwigs(WinterTwigs.MORE), true),
             Shot.beside("no-twigs", "winter 1", Time.BARE, ShapeSettings.DEFAULT.withWinterTwigs(WinterTwigs.NONE), true),
-            Shot.beside("plain", "winter 1", Time.BARE, ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN), true),
             Shot.beside("fast-graphics", "winter 1", Time.BARE, ShapeSettings.DEFAULT, false),
             // The leaves come back on days 1 to 7 of spring.
             Shot.day("spring 1", Time.RETURN, 3),
             Shot.day("spring 2", Time.RETURN, 3),
             Shot.day("spring 3", Time.RETURN, 3),
             Shot.day("spring 4", Time.RETURN, 3),
-            Shot.beside("plain", "spring 4", Time.RETURN, ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN), true),
             Shot.beside("fast-graphics", "spring 4", Time.RETURN, ShapeSettings.DEFAULT, false),
             Shot.day("spring 5", Time.RETURN, 3),
             Shot.day("spring 6", Time.RETURN, 3),
@@ -295,20 +280,6 @@ public final class DevSelfTest {
         }
         return some;
     }
-
-    /**
-     * The most faces per leaf block a shape may hand to the chunk builder
-     * over the whole scene, with the mod's own limit of 6 per block. The
-     * unmodded game hands over 6 for every leaf block.
-     */
-    private static final double MOST_FACES = 5.0;
-
-    /** The most of those that may stand at a slant. */
-    private static final double MOST_SLANTED = 2.0;
-
-    /** The same two numbers with the limit per block raised as far as it goes. */
-    private static final double MOST_FACES_RICH = 6.5;
-    private static final double MOST_SLANTED_RICH = 3.0;
 
     /** What went wrong so far, for the last line of the log. */
     private static final List<String> FAILURES = new ArrayList<>();
@@ -335,13 +306,6 @@ public final class DevSelfTest {
     private static String lastDate = "";
     /** What the leaf calendar does on {@link #lastDate}; the scene starts in summer. */
     private static Time lastTime = Time.FULL;
-
-    /** The "ground" picture of the plain look, kept to compare the shapes with. */
-    @Nullable
-    private static int[] plainPicture;
-
-    /** Faces per leaf block of the plain look, kept to compare the shapes with. */
-    private static double plainFaces;
 
     // The walk through the year: what the look before showed.
     /** The share of the big oak's leaf blocks that were in full leaf, and that were bare; -1 before the first. */
@@ -679,60 +643,6 @@ public final class DevSelfTest {
         log("Sodium " + (SODIUM ? "is" : "is not") + " loaded");
         expect("the leaf models of Dynamic Trees are wrapped (" + LeafModels.wrappedCount() + " models)", LeafModels.wrappedCount() >= 10);
         TextureAtlas atlas = minecraft.getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        for (String kind : List.of("oak", "birch", "dark_oak", "spruce", "jungle", "acacia", "mangrove", "cherry", "azalea", "flowering_azalea")) {
-            ResourceLocation texture = ResourceLocation.withDefaultNamespace("block/" + kind + "_leaves");
-            TextureAtlasSprite leaf = atlas.getSprite(texture);
-            TextureAtlasSprite card = atlas.getSprite(LeafPartsSource.cardName(texture));
-            boolean made = card.contents().name().equals(LeafPartsSource.cardName(texture));
-            expect("a leaf card was made for " + kind, made);
-            if (made) {
-                expect("the card of " + kind + " is twice as wide and tall as its leaf texture",
-                        card.contents().width() == 2 * leaf.contents().width() && card.contents().height() == 2 * leaf.contents().height());
-                float leafShare = shownShare(leaf.contents().byMipLevel[0]);
-                float cardShare = shownShare(card.contents().byMipLevel[0]);
-                expect(String.format(Locale.ROOT, "the card of %s is a round patch of its leaves (texture %.2f full, card %.2f)", kind, leafShare, cardShare),
-                        cardShare > 0.38F * leafShare && cardShare < 0.58F * leafShare);
-            }
-        }
-        // The leaf pictures of the year, for the kinds that shed.
-        for (String kind : List.of("oak", "birch", "dark_oak")) {
-            ResourceLocation texture = ResourceLocation.withDefaultNamespace("block/" + kind + "_leaves");
-            float full = shownShare(atlas.getSprite(texture).contents().byMipLevel[0]);
-            float[] shares = new float[LeafPicture.COUNT];
-            float[] far = new float[LeafPicture.COUNT];
-            boolean allMade = true;
-            for (int number = 1; number < LeafPicture.COUNT; number++) {
-                ResourceLocation name = LeafPartsSource.leafName(texture, LeafPicture.byNumber(number));
-                TextureAtlasSprite sprite = atlas.getSprite(name);
-                if (!sprite.contents().name().equals(name)) {
-                    allMade = false;
-                    continue;
-                }
-                NativeImage[] sizes = sprite.contents().byMipLevel;
-                shares[number] = shownShare(sizes[0]);
-                // The copy a quarter as wide (4 by 4 for the usual textures): the
-                // ones smaller still have too few pixels to show a tenth of them.
-                far[number] = shownShare(sizes[Math.min(2, sizes.length - 1)]);
-            }
-            expect("the leaf pictures of the year were made for " + kind, allMade);
-            if (allMade) {
-                expect(String.format(Locale.ROOT, "%s loses its leaves picture by picture (full %.2f, then %.2f, %.2f, %.2f)", kind, full,
-                                shares[LeafPicture.THIN.ordinal()], shares[LeafPicture.THINNER.ordinal()], shares[LeafPicture.LAST.ordinal()]),
-                        shares[LeafPicture.THIN.ordinal()] < full && shares[LeafPicture.THINNER.ordinal()] < shares[LeafPicture.THIN.ordinal()]
-                                && shares[LeafPicture.LAST.ordinal()] < shares[LeafPicture.THINNER.ordinal()] && shares[LeafPicture.LAST.ordinal()] > 0.03F);
-                expect(String.format(Locale.ROOT, "%s grows them back picture by picture (%.2f, then %.2f)", kind,
-                                shares[LeafPicture.YOUNG.ordinal()], shares[LeafPicture.HALF.ordinal()]),
-                        shares[LeafPicture.YOUNG.ordinal()] < shares[LeafPicture.HALF.ordinal()] && shares[LeafPicture.HALF.ordinal()] < full);
-                // Seen from afar the game uses smaller copies of a picture; the few last leaves must not fade out of them.
-                expect(String.format(Locale.ROOT, "the last leaves of %s stay in the small copies of their picture (%.2f full size, %.2f a quarter as wide)",
-                                kind, shares[LeafPicture.LAST.ordinal()], far[LeafPicture.LAST.ordinal()]),
-                        far[LeafPicture.LAST.ordinal()] > 0.5F * shares[LeafPicture.LAST.ordinal()]);
-            }
-            for (LeafPicture which : List.of(LeafPicture.THIN, LeafPicture.THINNER)) {
-                ResourceLocation name = LeafPartsSource.cardName(texture, which);
-                expect("a thinned leaf card (" + which + ") was made for " + kind, atlas.getSprite(name).contents().name().equals(name));
-            }
-        }
         // The leaves that drift down are drawn from the block pictures
         // (FallingLeaf.getRenderType). If one of them were not in there,
         // the game would hand out its "missing picture" instead, and every
@@ -998,7 +908,6 @@ public final class DevSelfTest {
     private static void checkShot(Minecraft minecraft, Shot current) {
         ClientLevel level = minecraft.level;
         String name = current.name();
-        boolean plain = current.settings().shape() == LeafShape.PLAIN;
         Time time = current.time();
 
         // The leaf clock of the player's game knows where the scene's place stands in its own year.
@@ -1030,11 +939,10 @@ public final class DevSelfTest {
         // What the chunk builder was handed, over everything it built.
         long[] counted = LeafModels.counters();
         double faces = counted[1] / (double) Math.max(1, counted[0]);
-        double slanted = counted[2] / (double) Math.max(1, counted[0]);
-        double bark = counted[3] / (double) Math.max(1, counted[0]);
-        log(String.format(Locale.ROOT, "%s at %s: leaf blocks %d, faces %d, faces per leaf block %.2f (of them mini branches %.2f), slanted %.2f; "
+        double bark = counted[2] / (double) Math.max(1, counted[0]);
+        log(String.format(Locale.ROOT, "%s at %s: leaf blocks %d, faces %d, faces per leaf block %.2f (of them mini branches %.2f); "
                         + "recipes kept %d; %s",
-                name, current.date(), counted[0], counted[1], faces, bark, slanted, LeafModels.recipeCount(), sodiumCounters()));
+                name, current.date(), counted[0], counted[1], faces, bark, LeafModels.recipeCount(), sodiumCounters()));
         log(String.format(Locale.ROOT, "%s: leaves let go by spots that changed in view so far: %d from %d spots, in %.2f ms",
                 name, LeafBursts.made(), LeafBursts.spots(), LeafBursts.nanos() / 1.0e6));
         if (current.gentle()) {
@@ -1054,6 +962,7 @@ public final class DevSelfTest {
         BitSet wrongBlock = new BitSet();
         long lightAtLeaves = 0;
         int darkestBare = 15;
+        int shadeWrong = 0;
         List<BlockPos> spots = new ArrayList<>();
         List<BlockState> held = new ArrayList<>();
         for (BlockPos pos : BlockPos.betweenClosed(OAK_FROM, OAK_TO)) {
@@ -1070,13 +979,15 @@ public final class DevSelfTest {
             LeafStage stage = LeafStage.FULL;
             if (recipe != Recipe.NONE) {
                 ours++;
-                agree += handedOut == Recipe.quadCount(recipe, LeafModels.settings().forks()) ? 1 : 0;
+                agree += handedOut == Recipe.quadCount(recipe, LeafModels.settings().twigForks()) ? 1 : 0;
                 stage = Recipe.stage(recipe);
             } else {
                 agree += handedOut == 6 ? 1 : 0;
             }
             stages[stage.ordinal()]++;
             boolean isBare = state.getBlock() instanceof BareLeavesBlock;
+            // Soft shadows: only a spot that is drawn as a whole leaf block darkens the faces around it.
+            shadeWrong += state.getShadeBrightness(level, pos) == (isBare || recipe != Recipe.NONE ? 1.0F : 0.2F) ? 0 : 1;
             bareBlocks += isBare ? 1 : 0;
             wrongBlock.set(spots.size() - 1, isBare != stage.bareBlock());
             int sky = level.getBrightness(LightLayer.SKY, pos);
@@ -1173,6 +1084,10 @@ public final class DevSelfTest {
         expect(name + ": the player's game holds the same block as the server at every spot (" + otherBlock + " differ)", otherBlock == 0);
         expect(name + ": the player's game was told every spot's supply number (" + otherNumber + " of " + oakLeaves + " differ)", otherNumber == 0);
         expect(name + ": every spot of the big oak holds the block its stage asks for (" + wrong + " do not)", wrong == 0);
+        expect(name + ": exactly the spots drawn as whole leaf blocks darken the faces around them (" + shadeWrong + " wrong)", shadeWrong == 0);
+        if (ours > 0) {
+            expect(name + ": the drawing code asks how the faces inside our leaf blocks are shaded (the patch is in place)", LeafShade.patchAsked());
+        }
         switch (time) {
             case FULL -> expect(name + ": in full leaf most of the ground under the crowns is in shade (" + shaded + " of " + ground + " columns)",
                     bareBlocks == 0 && shaded * 2 >= ground);
@@ -1200,11 +1115,9 @@ public final class DevSelfTest {
         double bare = stages[LeafStage.BARE.ordinal()] / (double) Math.max(1, oakLeaves);
 
         expect(name + ": the model hands out exactly the faces of the recipe (" + agree + " of " + oakLeaves + ")", agree == oakLeaves);
-        if (plain && time == Time.FULL) {
-            expect(name + ": in full leaf the plain look is left to the model the leaves had before", ours == 0);
-        } else if (!plain) {
-            expect(name + ": every leaf block of the big oak is drawn by a recipe", ours == oakLeaves);
-        }
+        // A leaf block in full leaf is the game's own; every other one is drawn from a recipe.
+        expect(name + ": exactly the leaf blocks of the big oak that are not in full leaf are drawn from a recipe ("
+                + ours + " of " + oakLeaves + ")", ours == oakLeaves - stages[LeafStage.FULL.ordinal()]);
         switch (time) {
             case FULL -> expect(name + ": every leaf block of the big oak is in full leaf", full == 1.0);
             case BARE -> expect(name + ": every leaf block of the big oak is bare", bare == 1.0);
@@ -1216,23 +1129,17 @@ public final class DevSelfTest {
         }
 
         if (time == Time.FULL && !current.tracked()) {
-            checkSummerShot(minecraft, current, counted, faces, slanted);
+            checkSummerShot(current, faces);
             return;
         }
 
         // A day of the year: the leaves never need more faces than the unmodded game. The mini branches come on top.
-        boolean rich = current.settings().maxFaces() > ShapeSettings.DEFAULT.maxFaces();
-        if (!rich) {
-            expect(String.format(Locale.ROOT, "%s: at most 6 faces of leaves per leaf block (%.2f, and %.2f of mini branches)", name, faces - bark, bark),
-                    faces - bark <= 6.0);
-        }
-        if (!current.fancy()) {
-            expect(String.format(Locale.ROOT, "%s: no flat pictures are drawn where leaves are not see-through (%.2f faces per leaf block, none at a slant)",
-                    name, faces), faces <= 6.0 && counted[2] == 0);
-        } else if (time == Time.BARE) {
+        expect(String.format(Locale.ROOT, "%s: at most 6 faces of leaves per leaf block (%.2f, and %.2f of mini branches)", name, faces - bark, bark),
+                faces - bark <= 6.0);
+        if (current.fancy() && time == Time.BARE) {
             if (current.settings().winterTwigs() == WinterTwigs.NONE) {
-                // The other kinds of trees keep their leaves and their cards; the big oak has nothing left.
-                expect(String.format(Locale.ROOT, "%s: bare trees without twigs need few faces (%.2f per leaf block)", name, faces), faces < 2.0 && bark == 0);
+                // The other kinds of trees keep their leaves; the big oak has nothing left.
+                expect(String.format(Locale.ROOT, "%s: bare trees without twigs need few faces (%.2f per leaf block)", name, faces), faces < 3.0 && bark == 0);
                 expect(name + ": without twigs the big oak draws nothing", oakFaces == 0);
             } else if (current.settings().winterTwigs() == WinterTwigs.NEAR) {
                 expect(String.format(Locale.ROOT, "%s: bare trees need fewer faces than the 6 of the unmodded game (%.2f per leaf block)", name, faces),
@@ -1286,54 +1193,20 @@ public final class DevSelfTest {
         skyBefore = sky;
     }
 
-    /** The checks of a shape in summer: its face counts, and its picture against the plain look. */
-    private static void checkSummerShot(Minecraft minecraft, Shot current, long[] counted, double faces, double slanted) {
-        String name = current.name();
-        if (current.settings().shape() == LeafShape.PLAIN) {
-            plainFaces = faces;
-            plainPicture = picture(minecraft);
-            expect(String.format(Locale.ROOT, "plain: about 6 faces per leaf block (%.2f)", faces), faces > 5.0 && faces <= 6.0);
-            expect(name + ": nothing drawn at a slant", counted[2] == 0);
+    /**
+     * The checks of a look in summer: every leaf block is the game's own,
+     * a plain cube of six faces. Sodium with leaves that are not
+     * see-through asks the model only for the faces that are not hidden
+     * by a neighbor, as it does for any solid block, so fewer are counted
+     * there: the game's own model, drawn as Sodium always draws it.
+     */
+    private static void checkSummerShot(Shot current, double faces) {
+        if (SODIUM && !current.fancy()) {
+            expect(String.format(Locale.ROOT, "%s: the game's own leaf blocks, of which Sodium leaves out the hidden faces (%.2f per leaf block)",
+                    current.name(), faces), faces > 0.5 && faces < 6.0);
             return;
         }
-        if (!current.fancy()) {
-            // Leaves that are not see-through: only the outside of the crowns.
-            expect(String.format(Locale.ROOT, "%s: only outer faces are drawn (%.2f per leaf block, none at a slant)", name, faces),
-                    faces < 3.5 && counted[2] == 0);
-            return;
-        }
-        boolean rich = current.settings().maxFaces() > ShapeSettings.DEFAULT.maxFaces();
-        double limit = rich ? MOST_FACES_RICH : MOST_FACES;
-        double slantedLimit = rich ? MOST_SLANTED_RICH : MOST_SLANTED;
-        expect(String.format(Locale.ROOT, "%s: at most %.1f faces per leaf block (%.2f)", name, limit, faces), faces <= limit);
-        if (!rich) {
-            expect(String.format(Locale.ROOT, "%s: fewer faces than the plain look (%.2f against %.2f)", name, faces, plainFaces), faces < plainFaces);
-        }
-        expect(String.format(Locale.ROOT, "%s: at most %.1f slanted faces per leaf block (%.2f)", name, slantedLimit, slanted), slanted <= slantedLimit);
-        // Only cards stand at a slant; a stick under a clump is a box along the block's sides.
-        boolean slantedExpected = !current.settings().fastLeaves()
-                && (current.settings().shape() == LeafShape.BUSHY || current.settings().shape() == LeafShape.MIXED);
-        if (slantedExpected) {
-            expect(name + ": cards are drawn", counted[2] > 0);
-        } else {
-            expect(name + ": nothing drawn at a slant", counted[2] == 0);
-        }
-
-        // The picture: the shape is really on screen, and the crowns are about as full as before.
-        int[] now = picture(minecraft);
-        if (plainPicture != null && plainPicture.length == now.length) {
-            int changed = 0;
-            for (int i = 0; i < now.length; i++) {
-                changed += differs(now[i], plainPicture[i]) ? 1 : 0;
-            }
-            double changedShare = changed / (double) now.length;
-            double leafyBefore = leafyShare(plainPicture);
-            double leafyNow = leafyShare(now);
-            log(String.format(Locale.ROOT, "%s: %.1f %% of the picture differs from plain; leaf green covers %.1f %% (plain %.1f %%); open sky %.1f %%",
-                    name, 100 * changedShare, 100 * leafyNow, 100 * leafyBefore, 100 * skyShare(now)));
-            expect(name + ": the picture differs from the plain look", changedShare > 0.02);
-            expect(name + ": the crowns are about as full as in the plain look", leafyNow > 0.7 * leafyBefore && leafyNow < 1.4 * leafyBefore);
-        }
+        expect(String.format(Locale.ROOT, "%s: the game's own 6 faces per leaf block (%.2f)", current.name(), faces), faces > 5.0 && faces <= 6.0);
     }
 
     /**
@@ -1369,23 +1242,6 @@ public final class DevSelfTest {
             }
             return pixels;
         }
-    }
-
-    /** Whether two pixels differ by more than a trifle. */
-    private static boolean differs(int a, int b) {
-        return Math.abs((a & 0xFF) - (b & 0xFF)) + Math.abs((a >> 8 & 0xFF) - (b >> 8 & 0xFF)) + Math.abs((a >> 16 & 0xFF) - (b >> 16 & 0xFF)) > 24;
-    }
-
-    /** The share of a picture's pixels that are clearly green: leaves (and the grass, which is the same in every look). */
-    private static double leafyShare(int[] pixels) {
-        int leafy = 0;
-        for (int pixel : pixels) {
-            int red = pixel & 0xFF;
-            int green = pixel >> 8 & 0xFF;
-            int blue = pixel >> 16 & 0xFF;
-            leafy += green > red + 8 && green > blue + 8 ? 1 : 0;
-        }
-        return leafy / (double) pixels.length;
     }
 
     /** Sodium's own counters (memory for faces, chunk builder), if Sodium is loaded. */

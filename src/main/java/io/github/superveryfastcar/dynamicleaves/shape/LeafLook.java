@@ -210,8 +210,8 @@ public final class LeafLook implements Surround.LeafCover {
      * @param pos      the leaf block's position
      * @param state    the leaf block
      * @return the recipe ({@link Recipe}), or {@link Recipe#NONE} for a
-     *         block that is drawn by the model it had before: one in full
-     *         leaf while the shape is {@link LeafShape#PLAIN}
+     *         block that is drawn by the model it had before: every one
+     *         in full leaf
      */
     public int recipe(ShapeSettings settings, @Nullable LeafClock clock, @Nullable LevelReader biomes,
                       BlockGetter blocks, BlockPos pos, BlockState state) {
@@ -231,15 +231,14 @@ public final class LeafLook implements Surround.LeafCover {
                 stage = stageOf(state, x, y, z);
             }
         }
-        boolean plain = settings.shape() == LeafShape.PLAIN;
-        if (plain && stage == LeafStage.FULL) {
+        // A leaf block in full leaf is the game's own business: it is drawn
+        // by the model it had before, as the block it is. That is nearly
+        // every leaf block for most of the year.
+        if (stage == LeafStage.FULL) {
             end();
             return Recipe.NONE;
         }
-        // In the plain look leaf blocks never hide each other's faces. In the
-        // others a neighbor hides a face only while it has most of its leaves.
-        Surround.LeafCover cover = plain ? Surround.NO_LEAF_COVERS : seasonal ? this : null;
-        int surround = Surround.read(blocks, pos, state, cursor, cover);
+        int surround = Surround.read(blocks, pos, state, cursor, this);
         end();
         boolean twigSpot = ShapeRules.twigSpot(settings, surround, Surround.depth(state));
         return ShapeRules.recipe(settings, surround, ShapeRules.variant(x, y, z), stage, twigSpot);
@@ -247,15 +246,13 @@ public final class LeafLook implements Surround.LeafCover {
 
     /**
      * How much of a neighboring leaf block is there at the moment in
-     * question. It hides what lies behind it unless it is of a kind that
-     * sheds, stands where its place's year has it lose most of its
-     * leaves; and it has nothing to speak of from its last leaves of
-     * autumn to its first of spring.
+     * question: all its leaves, fewer (it is drawn smaller, down to its
+     * last leaves of autumn or from its first of spring), or none.
      */
     @Override
     public int leaves(BlockState state, int x, int y, int z) {
         LeafStage stage = stageOf(state, x, y, z);
-        return stage.covers() ? Surround.COVERS : stage.bareBlock() ? Surround.NOTHING : Surround.LEAVES;
+        return stage.covers() ? Surround.COVERS : stage.leafless() ? Surround.NOTHING : Surround.LEAVES;
     }
 
     /**

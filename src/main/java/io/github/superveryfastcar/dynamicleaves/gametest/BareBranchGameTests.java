@@ -26,8 +26,9 @@ import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.LeafYears;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
+import io.github.superveryfastcar.dynamicleaves.shape.WinterTwigs;
 import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.world.LeafDistanceSync;
 import io.github.superveryfastcar.dynamicleaves.world.LeafWalker;
@@ -442,6 +443,41 @@ public final class BareBranchGameTests {
         Species oak = Species.REGISTRY.get(ResourceLocation.parse("dynamictrees:oak"));
         check(oak != null && oak.isValidLeafBlock(Twins.bareOf(block("dynamictrees:oak_leaves"))), "the oak takes bare oak blocks for its own");
         DynamicLeaves.LOGGER.info("Dynamic Leaves test: {} pairs of a leaf block and a bare block", pairs);
+        helper.succeed();
+    }
+
+    /**
+     * Soft shadows (0.9.0): a leaf block of Dynamic Trees that is drawn
+     * smaller than a whole block lets light by, so it no longer darkens
+     * the faces around it ({@link LeafShade}, through the patch into
+     * Dynamic Trees); and the faces drawn inside our leaf blocks are
+     * shaded like the faces of whole blocks. How a block is drawn is only
+     * known to a game with a screen, so the test stands in for it with a
+     * rule of its own.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_bare_rules")
+    public static void smallLeavesLetLightBy(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos small = helper.absolutePos(new BlockPos(1, 2, 1));
+        BlockPos whole = small.above(2);
+        BlockState oak = block("dynamictrees:oak_leaves").defaultBlockState();
+        check(oak.getBlock() instanceof DynamicLeavesBlock, "oak leaves are a leaf block of Dynamic Trees");
+        LeafShade.Rule before = LeafShade.setRule(null);
+        try {
+            check(!LeafShade.letsLightBy(oak, level, small) && oak.getShadeBrightness(level, small) == 0.2F,
+                    "without a rule (a server without a screen) Dynamic Trees answers as always");
+            LeafShade.setRule((state, blocks, pos) -> pos.equals(small));
+            check(oak.getShadeBrightness(level, small) == 1.0F, "a leaf block that is drawn smaller lets light by");
+            check(oak.getShadeBrightness(level, whole) == 0.2F, "a whole leaf block still darkens the faces around it");
+        } finally {
+            LeafShade.setRule(before);
+        }
+        BlockState bare = block("dynamicleaves:bare_oak_leaves").defaultBlockState();
+        check(LeafShade.shadedLikeWhole(oak) && LeafShade.shadedLikeWhole(bare),
+                "faces inside a leaf block of Dynamic Trees and inside a bare block are shaded like a whole block's");
+        check(!LeafShade.shadedLikeWhole(Blocks.OAK_LEAVES.defaultBlockState()) && !LeafShade.shadedLikeWhole(Blocks.STONE_SLAB.defaultBlockState())
+                        && !LeafShade.shadedLikeWhole(Blocks.AIR.defaultBlockState()),
+                "no other block is touched");
         helper.succeed();
     }
 
@@ -1295,10 +1331,9 @@ public final class BareBranchGameTests {
      * Checks that a crown changed over a good part of its window and not
      * in one go. The numbers are kept well below what the rule gives, so
      * that the test does not depend on where in the world the tree stands:
-     * the delay of a place and the scatter of a spot
-     * ({@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#shiftDays},
-     * {@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#depthWeight})
-     * make the exact numbers differ from plot to plot.
+     * the delay of a place
+     * ({@link io.github.superveryfastcar.dynamicleaves.season.SeasonSettings#shiftDays})
+     * makes the exact numbers differ from plot to plot.
      */
     private static void gradual(Tree tree, int[] spread, int all, String what) {
         check(spread[STEPS] >= 4, "on the " + tree.species + " " + what + " a few at a time, not all at once: "
@@ -2044,17 +2079,17 @@ public final class BareBranchGameTests {
         Tree tree = Tree.plant(helper, "dynamictrees:oak", DynamicLeavesGameTests.BIG_OAK);
         try {
             List<BlockPos> spots = bySection(settle(tree).keySet());
-            for (ShapeSettings shape : List.of(ShapeSettings.DEFAULT, ShapeSettings.DEFAULT.withShape(LeafShape.PLAIN))) {
+            for (ShapeSettings shape : List.of(ShapeSettings.DEFAULT, ShapeSettings.DEFAULT.withWinterTwigs(WinterTwigs.MORE))) {
                 // A new clock for the same step: the leaf model starts with empty memories.
                 LeafClock clock = LeafClock.of(years, summer.step());
                 long[] before = look.quietCounters();
                 for (BlockPos spot : spots) {
                     BlockState state = level.getBlockState(spot);
                     check(look.recipe(shape, clock, level, level, spot, state) == look.recipe(shape, null, null, level, spot, state),
-                            "in the summer of plains a leaf block is drawn as without a leaf calendar, at " + spot + ", " + shape.shape());
+                            "in the summer of plains a leaf block is drawn as without a leaf calendar, at " + spot + ", " + shape);
                 }
                 long[] after = look.quietCounters();
-                check(after[0] > before[0] && after[1] == before[1], "every section of the crown is quiet, " + shape.shape() + ": "
+                check(after[0] > before[0] && after[1] == before[1], "every section of the crown is quiet, " + shape + ": "
                         + (after[0] - before[0]) + " quiet, " + (after[1] - before[1]) + " not");
             }
 

@@ -46,11 +46,8 @@ public final class DynamicLeavesConfig {
     /** How many times a day the leaves move on. */
     public static final ModConfigSpec.IntValue STEPS_PER_DAY;
 
-    /** The share of a tree's days that one leaf spot takes for its own change. */
-    public static final ModConfigSpec.DoubleValue SPOT_SHARE;
-
-    /** How much the order of the leaf spots follows their depth in the crown. */
-    public static final ModConfigSpec.DoubleValue DEPTH_WEIGHT;
+    /** The share of a tree's days that its innermost leaf spots take for their change. */
+    public static final ModConfigSpec.DoubleValue INNER_SHARE;
 
     /** The supply number of Dynamic Trees that counts as "right at the twig". */
     public static final ModConfigSpec.IntValue DEEPEST;
@@ -130,20 +127,16 @@ public final class DynamicLeavesConfig {
         STEPS_PER_DAY = b.comment("The leaves do not change all the time, but this many times a day, at even spaces.",
                                   "More steps: smoother, but the landscape is drawn again more often while leaves fall or grow.")
                 .defineInRange("stepsPerDay", standard.stepsPerDay(), SeasonSettings.MIN_STEPS, SeasonSettings.MAX_STEPS);
-        SPOT_SHARE = b.comment("The share of a tree's days that a single leaf block takes for its own change.",
-                               "1: all leaf blocks of a tree change together. Low: one after the other, each quickly.")
-                .defineInRange("spotShare", standard.spotShare(), SeasonSettings.MIN_SPOT_SHARE, 1.0);
-        DEPTH_WEIGHT = b.comment("In which order the leaf blocks of a tree change.",
-                                 "1: strictly by how deep they sit in the crown. In autumn the far edge of the crown goes first, so that the last leaves hang on at the twigs; in spring the twigs go first.",
-                                 "0: in no order at all. In between: by depth, with some leaf blocks out of turn.")
-                .defineInRange("depthWeight", standard.depthWeight(), 0.0, 1.0);
+        INNER_SHARE = b.comment("A tree loses its leaves from the outside in and gets them back from the inside out, one layer of leaf blocks after the other.",
+                                "The innermost layer, right at the twigs, is most of a crown. This is the share of a tree's days (\"Days one tree takes\", treeDays) that it takes for its change; the thin layers further out share the rest.",
+                                "Higher: the bulk of the crown changes more slowly and its edge faster.")
+                .defineInRange("innerShare", standard.innerShare(), SeasonSettings.MIN_INNER_SHARE, SeasonSettings.MAX_INNER_SHARE);
         DEEPEST = b.comment("Dynamic Trees gives every leaf block a number for how well it is supplied: 1 at the far edge of the crown, higher toward the twig.",
                             "Blocks with this number or more count as sitting right at the twig. Most trees go up to 4.")
                 .defineInRange("deepest", standard.deepest(), SeasonSettings.MIN_DEEPEST, SeasonSettings.MAX_DEEPEST);
         KINDS = b.comment("The kinds of leaves that fall, one line each. All other leaves stay green.",
                           "A line is: the id of the leaf block, then the day its kind starts on: 0 for the kinds that start first, 1 for those that start a day later, and so on (up to " + (int) LeafSchedule.MAX_START_DAY + ").",
-                          "Leaves of other mods' Dynamic Trees addons can be added here.",
-                          "For their own pictures of thinned and young leaves, their texture must be listed in a resource pack (see the README).")
+                          "Leaves of other mods' Dynamic Trees addons can be added here.")
                 .defineListAllowEmpty("kinds", SeasonSettings.defaultKindLines(),
                         () -> "dynamictrees:oak_leaves, 0", SeasonSettings::isKindLine);
         b.pop();
@@ -209,7 +202,7 @@ public final class DynamicLeavesConfig {
             return SeasonSettings.DEFAULT;
         }
         return new SeasonSettings(ENABLED.get(), FALL_DAYS.get(), RETURN_DAYS.get(), TREE_DAYS.get(), BUD_DAYS.get(),
-                SHIFT_DAYS.get(), SHIFT_PATCH.get(), STEPS_PER_DAY.get(), SPOT_SHARE.get(), DEPTH_WEIGHT.get(),
+                SHIFT_DAYS.get(), SHIFT_PATCH.get(), STEPS_PER_DAY.get(), INNER_SHARE.get(),
                 DEEPEST.get(), SeasonSettings.parseKinds(KINDS.get()));
     }
 

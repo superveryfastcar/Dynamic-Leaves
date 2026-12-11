@@ -10,20 +10,18 @@ import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
 import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
 import io.github.superveryfastcar.dynamicleaves.season.SeasonSettings;
-import io.github.superveryfastcar.dynamicleaves.shape.CardPicture;
 import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafShape;
 import io.github.superveryfastcar.dynamicleaves.shape.MiniBranch;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import io.github.superveryfastcar.dynamicleaves.shape.Surround;
 import io.github.superveryfastcar.dynamicleaves.shape.WinterTwigs;
-import io.github.superveryfastcar.dynamicleaves.util.PosHash;
 import io.github.superveryfastcar.seasons.api.SeasonsApi;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -50,20 +48,24 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *
  * <h2>What is tested</h2>
  * <ol>
- *   <li><b>The rules as arithmetic</b>: how a recipe is packed, what each
- *       shape draws for every possible set of open sides, that the numbers
- *       of the settings are kept in range, that a position's variant is
- *       spread evenly, and how a leaf card's picture is cut.</li>
+ *   <li><b>The rules as arithmetic</b>: how a recipe is packed, how the
+ *       boxes of a mini branch and a leaf box are laid out (and that no
+ *       two of their faces ever share a plane), how the surroundings of a
+ *       block are packed, that the numbers of the settings are kept in
+ *       range, and that a position's variant is spread evenly. What each
+ *       stage of the leaf calendar draws is tested in
+ *       {@link LeafCalendarGameTests}.</li>
  *   <li><b>Real trees</b>: an oak, a birch, a dark oak and a spruce of
  *       Dynamic Trees are planted by command, and every one of their leaf
  *       blocks is read the way the leaf model reads it. The tests check
- *       that neighbors agree about the side between them, that twigs point
- *       away from the wood, and how many faces each shape needs per leaf
- *       block (written to the log, and held against a limit). Then each
- *       tree is taken through a whole year of the leaf calendar, step by
- *       step: no leaf block may ever need more faces than the limit,
- *       neighbors must agree at every step about the side between them,
- *       and a kind that does not shed must look the same all year.</li>
+ *       that neighbors agree about the side between them and that twigs
+ *       point away from the wood. Then each tree is taken through a whole
+ *       year of the leaf calendar, step by step: a block in full leaf is
+ *       always the game's own, no leaf spot is ever drawn from more faces
+ *       of leaves than the game's 6, neighbors must agree at every step
+ *       about the side between them, and a kind that does not shed must
+ *       look the same all year. The faces per leaf block through the year
+ *       are written to the log.</li>
  * </ol>
  * What the game client really draws is checked by the self test in the
  * {@code dev} package, which needs a screen (or a pretend one).
@@ -87,27 +89,16 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class DynamicLeavesGameTests {
 
-    /** The four shapes that are drawn from recipes. */
-    private static final LeafShape[] SHAPES = {LeafShape.SHELL, LeafShape.BUSHY, LeafShape.TUFTS, LeafShape.MIXED};
-
     private static final Direction[] DIRECTIONS = Direction.values();
 
-    /** How many thinner twigs a mini branch has with the mod's own settings. */
-    private static final int FORKS = ShapeSettings.DEFAULT.forks();
+    /** Where a mini branch can start. */
+    private static final int[] BASES = {MiniBranch.FLUSH, MiniBranch.REACH, MiniBranch.DEEP};
 
     /**
-     * The faces the unmodded game draws for every leaf block. With the
-     * mod's own settings no leaf block may need more, on any tree.
+     * The faces the unmodded game draws for every leaf block. No leaf spot
+     * is ever drawn from more faces of leaves.
      */
     private static final int PLAIN_FACES = 6;
-
-    /**
-     * The most faces per leaf block, averaged over a tree with a full
-     * crown (oak, birch, dark oak and the like), with the mod's own
-     * settings. A lone tree is the worst case: in a forest the crowns touch
-     * and more sides are covered.
-     */
-    private static final double MOST_FACES_FULL_CROWN = 5.0;
 
     /** One of the largest oaks Dynamic Trees knows, as its growth code. */
     static final String BIG_OAK = "JOJxOOKPz+vnSx8nSR+beJnzzz89x98+txuJXvzePt6WJ9y98mOOJ67+SPkxJ+fy8";
@@ -140,24 +131,21 @@ public final class DynamicLeavesGameTests {
         }
     }
 
-    /** The settings of a shape with the mod's own numbers: at most 6 faces per leaf block. */
-    private static ShapeSettings settings(LeafShape shape) {
-        return ShapeSettings.DEFAULT.withShape(shape);
-    }
-
-    /** The settings of a shape with room for every piece: the highest limit on faces. */
-    private static ShapeSettings rich(LeafShape shape) {
-        return ShapeSettings.DEFAULT.withShape(shape).withMaxFaces(ShapeSettings.MAX_FACES);
-    }
-
-    /** The surroundings of a leaf block with the given open sides and nothing else of note. */
-    private static int surround(int open) {
-        return Surround.of(open, null, null, false);
-    }
-
-    /** The bit of one side in a set of open sides. */
+    /** The bit of one side in a set of sides. */
     private static int bit(Direction side) {
         return 1 << side.ordinal();
+    }
+
+    /** Where the face of a box on the given side lies, along that side's axis, in pixels. */
+    private static float facePlane(MiniBranch.Box box, Direction side) {
+        return switch (side) {
+            case WEST -> box.x0();
+            case EAST -> box.x1();
+            case DOWN -> box.y0();
+            case UP -> box.y1();
+            case NORTH -> box.z0();
+            case SOUTH -> box.z1();
+        };
     }
 
     // ------------------------------------------------------------------
@@ -167,57 +155,61 @@ public final class DynamicLeavesGameTests {
     /** Whatever is packed into a recipe comes out again unchanged, and the face counts add up. */
     @GameTest(template = "empty", batch = "dynamicleaves_rules")
     public static void recipePacksAndUnpacks(GameTestHelper helper) {
-        for (int open = 0; open < 64; open++) {
-            for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
-                for (int cards = 0; cards <= 2; cards++) {
-                    for (int clump = 0; clump <= 15; clump += 5) {
-                        for (int twig = -1; twig < 6; twig++) {
-                            for (int anchor = -1; anchor < 6; anchor += clump == 0 ? 7 : 1) {
-                                Direction anchorSide = anchor < 0 ? null : DIRECTIONS[anchor];
-                                int recipe = Recipe.start(open, variant);
-                                recipe = Recipe.withCards(recipe, cards);
-                                if (clump != 0) {
-                                    recipe = Recipe.withClump(recipe, clump, anchorSide);
+        check(!Recipe.boxed(Recipe.NONE) && Recipe.twig(Recipe.NONE) == null && Recipe.bud(Recipe.NONE) == 0
+                && Recipe.leafQuadCount(Recipe.NONE) == 0, "the mark for a whole leaf block of the game carries no pieces");
+        for (LeafStage stage : LeafStage.values()) {
+            for (int open = 0; open < 64; open++) {
+                // Variants 0, 5, 10 and 15 give all three starts of a mini branch (the variant modulo 3).
+                for (int variant = 0; variant < Recipe.VARIANTS; variant += 5) {
+                    int base = BASES[variant % 3];
+                    for (int twig = -1; twig < 6; twig++) {
+                        Direction twigSide = twig < 0 ? null : DIRECTIONS[twig];
+                        for (int forks = 0; forks <= MiniBranch.MAX_FORKS; forks += MiniBranch.MAX_FORKS) {
+                            // A main twig has five faces, each thinner twig four more; the thin kind has two at most.
+                            int twigFaces = twigSide == null ? 0
+                                    : 5 + 4 * Math.min(forks, base == MiniBranch.DEEP ? MiniBranch.DEEP_FORKS : MiniBranch.MAX_FORKS);
+                            // A leaf box of every size, with or without a mini branch.
+                            for (int size = 1; size < ShapeRules.WHOLE_BLOCK; size++) {
+                                int recipe = Recipe.box(open, size, stage);
+                                if (twigSide != null) {
+                                    recipe = Recipe.withTwig(Recipe.withVariant(recipe, variant), twigSide, base);
                                 }
-                                // Where the mini branch starts goes through all three kinds as the variant does.
-                                int base = variant % 3;
-                                Direction twigSide = twig < 0 ? null : DIRECTIONS[twig];
+                                String what = stage + " box " + size + " free " + open + " variant " + variant + " twig " + twigSide
+                                        + " start " + base + " forks " + forks;
+                                check(recipe >= 0, "a recipe is never negative: " + what);
+                                check(Recipe.boxed(recipe) && Recipe.boxSize(recipe) == size && Recipe.bud(recipe) == 0, "a box of its size, no bud: " + what);
+                                check(Recipe.open(recipe) == open && Recipe.boxJoined(recipe) == (~open & Recipe.OPEN_MASK),
+                                        "the sides it is not joined on kept: " + what);
+                                check(Recipe.stage(recipe) == stage, "stage kept: " + what);
+                                check(Recipe.variant(recipe) == (twigSide == null ? 0 : variant), "a box alone has no variant: " + what);
+                                check(Recipe.twig(recipe) == twigSide && (twigSide == null || Recipe.twigBase(recipe) == base),
+                                        "the mini branch kept: " + what);
+                                check(Recipe.leafQuadCount(recipe) == Recipe.FACES_PER_BOX && Recipe.twigFaces(recipe, forks) == twigFaces
+                                        && Recipe.quadCount(recipe, forks) == Recipe.FACES_PER_BOX + twigFaces, "faces counted: " + what);
+                            }
+                            // A spot without leaves: nothing, a mini branch, or a mini branch with a bud.
+                            for (int bud = 0; bud <= ShapeSettings.MAX_BUD; bud++) {
+                                if (bud != 0 && twigSide == null) {
+                                    break;
+                                }
+                                int recipe = Recipe.withStage(Recipe.start(open, variant), stage);
                                 if (twigSide != null) {
                                     recipe = Recipe.withTwig(recipe, twigSide, base);
                                 }
-                                recipe |= Recipe.FACES_BIT | Recipe.PLANE_Y;
-                                String what = "open " + open + " variant " + variant + " cards " + cards + " clump " + clump
-                                        + " anchor " + anchorSide + " twig " + twig;
-                                check(recipe >= 0, "a recipe is never negative: " + what);
-                                check(Recipe.open(recipe) == open, "open sides kept: " + what);
-                                check(Recipe.variant(recipe) == variant, "variant kept: " + what);
-                                check(Recipe.cards(recipe) == cards, "cards kept: " + what);
-                                check(Recipe.clump(recipe) == clump, "clump kept: " + what);
-                                check(Recipe.anchor(recipe) == (clump == 0 ? null : anchorSide), "anchor kept: " + what);
-                                check(Recipe.twig(recipe) == twigSide, "twig kept: " + what);
-                                check(twigSide == null || Recipe.twigBase(recipe) == base, "the start of the mini branch kept: " + what);
-                                // A clump at the far end of the twig makes it a plain stick; one without a side sits on its end.
-                                boolean stick = twigSide != null && clump != 0 && anchorSide == twigSide;
-                                check(Recipe.stemOnly(recipe) == stick, "a stick under a clump at the far end: " + what);
-                                check(Recipe.tuft(recipe) == (twigSide != null && clump != 0 && anchorSide == null), "a clump on the twig's end: " + what);
-                                check(Recipe.faces(recipe) && Recipe.plane(recipe, Recipe.PLANE_Y)
-                                        && !Recipe.plane(recipe, Recipe.PLANE_X) && !Recipe.plane(recipe, Recipe.PLANE_Z), "planes kept: " + what);
-                                // A clump has six faces, less the one against a covered side.
-                                boolean anchorCovered = anchorSide != null && (open & bit(anchorSide)) == 0;
-                                int clumpFaces = clump == 0 ? 0 : anchorCovered ? 5 : 6;
-                                check(Recipe.clumpFaces(recipe) == clumpFaces, "clump faces counted: " + what);
-                                int leafFaces = Integer.bitCount(open) + 2 + 2 * cards + clumpFaces;
-                                check(Recipe.leafQuadCount(recipe) == leafFaces, "faces of leaves counted: " + what);
-                                for (int forks = 0; forks <= MiniBranch.MAX_FORKS; forks++) {
-                                    // A main twig has five faces, each thinner twig four more; the thin kind has two at most.
-                                    int twigFaces = twigSide == null ? 0 : stick ? 4
-                                            : 5 + 4 * Math.min(forks, base == MiniBranch.DEEP ? MiniBranch.DEEP_FORKS : MiniBranch.MAX_FORKS);
-                                    check(Recipe.twigFaces(recipe, forks) == twigFaces, "faces of the mini branch counted: " + what + " forks " + forks);
-                                    check(Recipe.quadCount(recipe, forks) == leafFaces + twigFaces, "faces counted: " + what + " forks " + forks);
-                                    // In full leaf a block is a whole block where leaves cannot be see-through.
-                                    check(Recipe.solidQuadCount(recipe, forks) == Integer.bitCount(open), "solid faces counted: " + what);
+                                if (bud != 0) {
+                                    recipe = Recipe.withBud(recipe, bud);
                                 }
-                                check(Recipe.slantedQuadCount(recipe) == 2 * cards, "slanted faces counted: " + what);
+                                String what = stage + " bud " + bud + " open " + open + " variant " + variant + " twig " + twigSide
+                                        + " start " + base + " forks " + forks;
+                                check(recipe >= 0 && !Recipe.boxed(recipe) && Recipe.boxSize(recipe) == 0, "no leaf box: " + what);
+                                check(Recipe.open(recipe) == open && Recipe.variant(recipe) == variant && Recipe.stage(recipe) == stage,
+                                        "open sides, variant and stage kept: " + what);
+                                check(Recipe.twig(recipe) == twigSide && (twigSide == null || Recipe.twigBase(recipe) == base),
+                                        "the mini branch kept: " + what);
+                                check(Recipe.bud(recipe) == bud, "the bud kept: " + what);
+                                int leafFaces = bud == 0 ? 0 : Recipe.FACES_PER_BUD;
+                                check(Recipe.leafQuadCount(recipe) == leafFaces && Recipe.quadCount(recipe, forks) == leafFaces + twigFaces,
+                                        "faces counted: " + what);
                             }
                         }
                     }
@@ -231,18 +223,17 @@ public final class DynamicLeavesGameTests {
      * The boxes of a mini branch: one main twig that comes out of the
      * wood, thinner twigs that leave it at right angles in different
      * directions, the faces that are counted are the faces that are
-     * there, no face lies in a plane a clump of leaves could have a
-     * face in, and one that stands upright is the short kind.
+     * there, every face lies on a quarter pixel and none in a plane a bud
+     * could have a face in, and one that stands upright is the short kind.
      */
     @GameTest(template = "empty", batch = "dynamicleaves_rules")
     public static void miniBranchBoxes(GameTestHelper helper) {
-        int[] bases = {MiniBranch.FLUSH, MiniBranch.REACH, MiniBranch.DEEP};
-        Set<String> looks = new java.util.HashSet<>();
+        Set<String> looks = new HashSet<>();
         check(MiniBranch.upright(Direction.UP) && MiniBranch.upright(Direction.DOWN) && !MiniBranch.upright(Direction.NORTH)
                 && !MiniBranch.upright(Direction.EAST), "a mini branch that grows up or down is the upright kind, a level one is not");
         // Both kinds of every start: the level one, and the short one that stands upright.
-        for (int kind = 0; kind < bases.length * 2; kind++) {
-            int base = bases[kind >> 1];
+        for (int kind = 0; kind < BASES.length * 2; kind++) {
+            int base = BASES[kind >> 1];
             boolean upright = (kind & 1) != 0;
             boolean deep = base == MiniBranch.DEEP;
             // The short kind is for mini branches that start at the wood; the link of a chain is the same both ways.
@@ -281,7 +272,7 @@ public final class DynamicLeavesGameTests {
                     check(!stem.has(Direction.DOWN) && stem.has(Direction.UP), "its near end is in the wood and not drawn, its far end is: " + what);
 
                     // The thinner twigs.
-                    Set<Direction> ways = new java.util.HashSet<>();
+                    Set<Direction> ways = new HashSet<>();
                     StringBuilder look = new StringBuilder().append(kind);
                     for (int i = 1; i < boxes.size(); i++) {
                         MiniBranch.Box fork = boxes.get(i);
@@ -313,46 +304,106 @@ public final class DynamicLeavesGameTests {
                         looks.add(look.append(' ').append(stem.y1()).toString());
                     }
 
-                    // No face in a plane that a clump of leaves can have a face in. Clumps sit in the
-                    // middle across the mini branch, 3 to 14 pixels wide, with faces on whole and half
-                    // pixels; along it their faces lie on whole pixels.
+                    // Every face on a quarter pixel and none in a side of the block. None in a plane that a
+                    // bud can have a face in: a bud sits in the middle across the mini branch, 3 to 8 pixels
+                    // wide, with faces on whole and half pixels; along it its faces lie on whole pixels.
                     for (MiniBranch.Box box : boxes) {
-                        float[][] planes = {{box.x0(), box.x1()}, {box.y0(), box.y1()}, {box.z0(), box.z1()}};
-                        Direction[][] sides = {{Direction.WEST, Direction.EAST}, {Direction.DOWN, Direction.UP}, {Direction.NORTH, Direction.SOUTH}};
-                        for (int axis = 0; axis < 3; axis++) {
-                            for (int end = 0; end < 2; end++) {
-                                if (!box.has(sides[axis][end])) {
-                                    continue;
-                                }
-                                float at = planes[axis][end];
-                                boolean onHalf = at * 2.0F == Math.round(at * 2.0F);
-                                if (axis == 1) {
-                                    check(at != Math.round(at), "no face across the mini branch on a whole pixel, got " + at + ": " + what);
-                                } else {
-                                    check(!onHalf || Math.abs(at - 8.0F) < ShapeSettings.MIN_BUD / 2.0F,
-                                            "no face along the mini branch where the side of a clump could be, got " + at + ": " + what);
-                                }
+                        for (Direction side : DIRECTIONS) {
+                            if (!box.has(side)) {
+                                continue;
+                            }
+                            float at = facePlane(box, side);
+                            check(at * 4.0F == Math.round(at * 4.0F), "every face of a mini branch lies on a quarter pixel, got " + at + ": " + what);
+                            check(at != 0.0F && at != 16.0F, "no face of a mini branch lies in a side of its block: " + what);
+                            boolean onHalf = at * 2.0F == Math.round(at * 2.0F);
+                            if (side.getAxis() == Direction.Axis.Y) {
+                                check(at != Math.round(at), "no face across the mini branch on a whole pixel, got " + at + ": " + what);
+                            } else {
+                                check(!onHalf || Math.abs(at - 8.0F) < ShapeSettings.MIN_BUD / 2.0F,
+                                        "no face along the mini branch where the side of a bud could be, got " + at + ": " + what);
                             }
                         }
                     }
                 }
-                // The clump on the end of the main twig holds that end and stays inside the block.
-                for (int size = ShapeSettings.MIN_BUD; size <= ShapeSettings.MAX_CLUMP; size++) {
+                // The bud on the end of the main twig holds that end and stays inside the block.
+                for (int size = ShapeSettings.MIN_BUD; size <= ShapeSettings.MAX_BUD; size++) {
                     int end = MiniBranch.tuftEnd(base, variant, size, upright);
                     float length = MiniBranch.length(base, variant, upright);
-                    check(end <= 16 && end - size >= 0, "a clump of " + size + " on the main twig stays inside the block: start " + base + " variant " + variant + (upright ? " upright" : ""));
+                    check(end <= 16 && end - size >= 0, "a bud of " + size + " on the main twig stays inside the block: start " + base + " variant " + variant + (upright ? " upright" : ""));
                     check(end > length && end - size < length, "and holds the end of the main twig: start " + base + " variant " + variant + " size " + size);
                 }
             }
-            // The stick that carries a clump at the far end of the block: four sides and no ends.
-            MiniBranch.Box stick = MiniBranch.stem(base == MiniBranch.DEEP ? MiniBranch.FLUSH : base, 7.0F);
-            check(Integer.bitCount(stick.faces()) == MiniBranch.BARE_STEM_FACES && !stick.has(Direction.DOWN) && !stick.has(Direction.UP)
-                    && stick.y1() == 7.0F && stick.y0() == (base == MiniBranch.REACH ? -MiniBranch.REACH_BACK : 0.0F), "a stick has four sides and no ends");
         }
         // Sixteen variants give sixteen different mini branches of each kind.
-        check(looks.size() == bases.length * 2 * Recipe.VARIANTS, "every variant gives another mini branch, level and upright, got " + looks.size() + " different ones");
+        check(looks.size() == BASES.length * 2 * Recipe.VARIANTS, "every variant gives another mini branch, level and upright, got " + looks.size() + " different ones");
         check(MiniBranch.STEM_FACES == 5 && MiniBranch.FORK_FACES == 4 && MiniBranch.faceCount(MiniBranch.FLUSH, 3) == 17,
                 "a whole mini branch is drawn from seventeen faces");
+        helper.succeed();
+    }
+
+    /**
+     * Where a leaf box lies in its block: it reaches the side of the block
+     * on every joined side, its size from a joined side, in the middle
+     * between two open ones; every face that is not in a side of the block
+     * lies an eighth of a pixel in from a whole pixel. Two faces in the
+     * same plane flicker, so no face of a leaf box may ever lie in a plane
+     * that a face of a mini branch can lie in, whichever way the mini
+     * branch is turned: the last leaves of autumn and the first of spring
+     * are drawn around their twig.
+     */
+    @GameTest(template = "empty", batch = "dynamicleaves_rules")
+    public static void leafBoxesNeverMeetATwig(GameTestHelper helper) {
+        // Every plane a face of a mini branch can lie in. Turned to grow another way, a plane at a
+        // place stays at that place or goes to 16 less it, along one axis or another.
+        Set<Float> twigPlanes = new HashSet<>();
+        for (int base : BASES) {
+            for (int upright = 0; upright < 2; upright++) {
+                for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
+                    for (MiniBranch.Box box : MiniBranch.boxes(base, variant, MiniBranch.MAX_FORKS, upright == 1)) {
+                        for (Direction side : DIRECTIONS) {
+                            if (box.has(side)) {
+                                twigPlanes.add(facePlane(box, side));
+                                twigPlanes.add(16.0F - facePlane(box, side));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        check(!twigPlanes.contains(0.0F) && !twigPlanes.contains(16.0F), "no face of a mini branch lies in a side of its block");
+        float back = ShapeRules.DRAWN_BACK;
+        check(back > 0.0F && back < 0.25F && back * 4.0F != Math.round(back * 4.0F), "a drawn-back face is off the quarter pixels, by less than a quarter");
+        // Every size a leaf box can have: the sizes of the settings, and halfway from the largest to a whole block.
+        for (int size = 1; size < ShapeRules.WHOLE_BLOCK; size++) {
+            for (int free = 0; free < 64; free++) {
+                float[] bounds = ShapeRules.boxBounds(size, free);
+                String what = "size " + size + " free " + free;
+                for (Direction.Axis axis : Direction.Axis.values()) {
+                    int index = axis.ordinal();
+                    boolean lowFree = (free & bit(Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE))) != 0;
+                    boolean highFree = (free & bit(Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE))) != 0;
+                    float lo = bounds[index];
+                    float hi = bounds[3 + index];
+                    String at = what + " along " + axis + ": " + lo + " to " + hi;
+                    check(lo >= 0.0F && lo < hi && hi <= 16.0F, "the box lies inside its block: " + at);
+                    check(lowFree ? lo - (float) Math.floor(lo) == back : lo == 0.0F,
+                            "on a joined side in the side of the block, else an eighth in from a whole pixel: " + at);
+                    check(highFree ? (float) Math.ceil(hi) - hi == back : hi == 16.0F,
+                            "on a joined side in the side of the block, else an eighth in from a whole pixel: " + at);
+                    float expected = !lowFree && !highFree ? 16.0F : lowFree && highFree ? size - 2.0F * back : size - back;
+                    check(hi - lo == expected, "joined on both sides the whole block, else its size from the joined side: " + at);
+                    if (lowFree && highFree) {
+                        check(Math.abs(lo + hi - 16.0F) <= 1.0F, "between two open sides it sits in the middle: " + at);
+                    }
+                    if (lowFree) {
+                        check(!twigPlanes.contains(lo), "never in a plane of a mini branch: " + at);
+                    }
+                    if (highFree) {
+                        check(!twigPlanes.contains(hi), "never in a plane of a mini branch: " + at);
+                    }
+                }
+            }
+        }
         helper.succeed();
     }
 
@@ -367,7 +418,6 @@ public final class DynamicLeavesGameTests {
                         Direction heartSide = heart < 0 ? null : DIRECTIONS[heart];
                         int packed = Surround.of(open, woodSide, heartSide, loaded == 1);
                         String what = "open " + open + " wood " + woodSide + " heart " + heartSide + " loaded " + loaded;
-                        check(!Surround.sheltered(packed), "packed by hand, a block is not sheltered: " + what);
                         check(Surround.open(packed) == open, "open sides kept: " + what);
                         check(Surround.openCount(packed) == Integer.bitCount(open), "open sides counted: " + what);
                         check(Surround.wood(packed) == woodSide, "wood kept: " + what);
@@ -398,272 +448,37 @@ public final class DynamicLeavesGameTests {
         helper.succeed();
     }
 
-    /** A leaf block with no open side draws nothing at all, in every shape. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void buriedBlocksDrawNothing(GameTestHelper helper) {
-        for (LeafShape shape : SHAPES) {
-            for (int fast = 0; fast < 2; fast++) {
-                for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
-                    int recipe = ShapeRules.recipe(rich(shape).withFastLeaves(fast == 1), surround(0), variant);
-                    check(Recipe.quadCount(recipe, FORKS) == 0 && Recipe.solidQuadCount(recipe, FORKS) == 0,
-                            shape + " draws nothing for a buried leaf block (fast " + fast + ", variant " + variant + ")");
-                }
-            }
-        }
-        helper.succeed();
-    }
-
-    /**
-     * No leaf block is ever drawn from more faces than the limit allows:
-     * every shape, every set of open sides, every limit, every kind of
-     * support, with and without snow on top.
-     */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void noBlockGoesOverTheLimit(GameTestHelper helper) {
-        for (LeafShape shape : SHAPES) {
-            for (int fast = 0; fast < 2; fast++) {
-                for (int limit = ShapeSettings.MIN_FACES; limit <= ShapeSettings.MAX_FACES; limit++) {
-                    ShapeSettings settings = settings(shape).withMaxFaces(limit).withFastLeaves(fast == 1);
-                    for (int open = 0; open < 64; open++) {
-                        for (int wood = -1; wood < 6; wood++) {
-                            for (int heart = -1; heart < 6; heart += 3) {
-                                for (int loaded = 0; loaded < 2; loaded++) {
-                                    int around = Surround.of(open, wood < 0 ? null : DIRECTIONS[wood], heart < 0 ? null : DIRECTIONS[heart], loaded == 1);
-                                    for (int variant = 0; variant < Recipe.VARIANTS; variant += 5) {
-                                        int recipe = ShapeRules.recipe(settings, around, variant);
-                                        String what = shape + " fast " + fast + " limit " + limit + " open " + open + " wood " + wood
-                                                + " heart " + heart + " loaded " + loaded + " variant " + variant;
-                                        check(Recipe.quadCount(recipe, FORKS) <= limit, Recipe.quadCount(recipe, FORKS) + " faces, over the limit: " + what);
-                                        check(Recipe.open(recipe) == open && Recipe.variant(recipe) == variant, "open sides and variant kept: " + what);
-                                        // What is drawn fills the block's open sides: outer faces, or a clump instead.
-                                        if (open != 0) {
-                                            check(Recipe.faces(recipe) != (Recipe.clump(recipe) != 0), "outer faces or a clump, never both or neither: " + what);
-                                        }
-                                        if (Recipe.twig(recipe) != null) {
-                                            check(Recipe.stemOnly(recipe), "in full leaf a twig only as the stick under a clump: " + what);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        helper.succeed();
-    }
-
-    /** Shell: outer faces on the open sides, and inner planes behind open sides as far as the limit allows. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void shellRules(GameTestHelper helper) {
-        int xSides = bit(Direction.WEST) | bit(Direction.EAST);
-        int ySides = bit(Direction.DOWN) | bit(Direction.UP);
-        int zSides = bit(Direction.NORTH) | bit(Direction.SOUTH);
-        for (int open = 1; open < 64; open++) {
-            int count = Integer.bitCount(open);
-            int wanted = ((open & xSides) != 0 ? 1 : 0) + ((open & ySides) != 0 ? 1 : 0) + ((open & zSides) != 0 ? 1 : 0);
-            for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
-                // With room for everything: a plane behind each pair of sides with an open one.
-                int all = ShapeRules.recipe(rich(LeafShape.SHELL), surround(open), variant);
-                String what = "shell, open " + open + ", variant " + variant;
-                check(Recipe.faces(all) && Recipe.open(all) == open, "outer faces on the open sides: " + what);
-                check(Recipe.plane(all, Recipe.PLANE_X) == ((open & xSides) != 0), "plane across x: " + what);
-                check(Recipe.plane(all, Recipe.PLANE_Y) == ((open & ySides) != 0), "plane across y: " + what);
-                check(Recipe.plane(all, Recipe.PLANE_Z) == ((open & zSides) != 0), "plane across z: " + what);
-                check(Recipe.cards(all) == 0 && Recipe.clump(all) == 0 && Recipe.twig(all) == null, "nothing else: " + what);
-                check(Recipe.slantedQuadCount(all) == 0, "no slanted faces: " + what);
-                // With the limit of the unmodded game: as many of those planes as fit.
-                int six = ShapeRules.recipe(settings(LeafShape.SHELL), surround(open), variant);
-                check(Recipe.faces(six) && Recipe.cards(six) == 0 && Recipe.clump(six) == 0, "outer faces, no cards, no clump at the limit of 6: " + what);
-                check(Recipe.planeCount(six) == Math.min(wanted, (6 - count) / 2), "as many planes as fit under 6: " + what);
-                check(Recipe.quadCount(all, FORKS) >= Recipe.quadCount(six, FORKS), "the limit never adds faces: " + what);
-                for (int plane : new int[] {Recipe.PLANE_X, Recipe.PLANE_Y, Recipe.PLANE_Z}) {
-                    check(!Recipe.plane(six, plane) || Recipe.plane(all, plane), "only planes that are wanted: " + what);
-                }
-                if (Recipe.planeCount(six) == 1 && (open & (xSides | zSides)) != 0) {
-                    check(!Recipe.plane(six, Recipe.PLANE_Y), "the one plane that fits stands upright where a side wall is open: " + what);
-                }
-            }
-        }
-        helper.succeed();
-    }
-
-    /** Bushy: outer faces, a card, one inner plane (upright where a side wall is open), a second card on a tip. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void bushyRules(GameTestHelper helper) {
-        ShapeSettings rich = rich(LeafShape.BUSHY);
-        ShapeSettings six = settings(LeafShape.BUSHY);
-        boolean sawBothPlanes = false;
-        for (int open = 1; open < 64; open++) {
-            int count = Integer.bitCount(open);
-            int planesSeen = 0;
-            for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
-                // With room for everything.
-                int recipe = ShapeRules.recipe(rich, surround(open), variant);
-                String what = "bushy, open " + open + ", variant " + variant;
-                check(Recipe.faces(recipe) && Recipe.open(recipe) == open, "outer faces on the open sides: " + what);
-                check(Recipe.planeCount(recipe) == 1, "exactly one inner plane: " + what);
-                boolean sideWallOpen = (open & ~(bit(Direction.DOWN) | bit(Direction.UP))) != 0;
-                check(Recipe.plane(recipe, Recipe.PLANE_Y) == !sideWallOpen, "the plane stands upright where a side wall is open: " + what);
-                if (Recipe.plane(recipe, Recipe.PLANE_X)) {
-                    check((open & (bit(Direction.WEST) | bit(Direction.EAST))) != 0, "a plane across x only behind an open west or east side: " + what);
-                    planesSeen |= 1;
-                }
-                if (Recipe.plane(recipe, Recipe.PLANE_Z)) {
-                    check((open & (bit(Direction.NORTH) | bit(Direction.SOUTH))) != 0, "a plane across z only behind an open north or south side: " + what);
-                    planesSeen |= 2;
-                }
-                int expectedCards = count >= rich.tipSides() ? 2 : 1;
-                check(Recipe.cards(recipe) == expectedCards, expectedCards + " card(s): " + what);
-                check(Recipe.clump(recipe) == 0 && Recipe.twig(recipe) == null, "no clump and no twig: " + what);
-
-                // With the limit of the unmodded game: the card comes before the plane, the second card last.
-                int limited = ShapeRules.recipe(six, surround(open), variant);
-                check(Recipe.faces(limited) && Recipe.clump(limited) == 0, "outer faces at the limit of 6: " + what);
-                int expectedLimitedCards = count <= 4 ? 1 : 0;
-                int expectedLimitedPlanes = count <= 2 ? 1 : 0;
-                check(Recipe.cards(limited) == expectedLimitedCards, expectedLimitedCards + " card(s) at the limit of 6: " + what);
-                check(Recipe.planeCount(limited) == expectedLimitedPlanes, expectedLimitedPlanes + " plane(s) at the limit of 6: " + what);
-            }
-            sawBothPlanes |= planesSeen == 3;
-        }
-        check(sawBothPlanes, "where both upright planes would do, the variant picks one or the other");
-        // In between: a limit of 7 gives a tip its plane back, 9 its second card.
-        int tip = bit(Direction.UP) | bit(Direction.WEST) | bit(Direction.NORTH);
-        int seven = ShapeRules.recipe(six.withMaxFaces(7), surround(tip), 0);
-        check(Recipe.cards(seven) == 1 && Recipe.planeCount(seven) == 1, "a tip with a limit of 7: one card and the plane");
-        int nine = ShapeRules.recipe(six.withMaxFaces(9), surround(tip), 0);
-        check(Recipe.cards(nine) == 2 && Recipe.planeCount(nine) == 1, "a tip with a limit of 9: both cards and the plane");
-        helper.succeed();
-    }
-
-    /** Tufts: tips become clumps on their branch, outermost tips smaller clumps (on a twig if the limit allows), everything else is shell. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void tuftsRules(GameTestHelper helper) {
-        ShapeSettings rich = rich(LeafShape.TUFTS);
-        ShapeSettings six = settings(LeafShape.TUFTS);
-        for (int open = 1; open < 64; open++) {
-            int count = Integer.bitCount(open);
-            for (Direction wood : DIRECTIONS) {
-                int around = Surround.of(open, wood, null, false);
-                int recipe = ShapeRules.recipe(rich, around, 5);
-                int limited = ShapeRules.recipe(six, around, 5);
-                String what = "tufts, open " + open + ", wood " + wood;
-                if (count >= rich.clumpSides()) {
-                    check(Recipe.clump(recipe) == rich.tipSize(), "an outermost tip is a clump of the tip size: " + what);
-                    check(Recipe.twig(recipe) == wood.getOpposite(), "on a twig that grows away from the wood: " + what);
-                    check(Recipe.anchor(recipe) == wood.getOpposite(), "the clump sits at the far end of its twig: " + what);
-                    check(Recipe.stemOnly(recipe) && Recipe.quadCount(recipe, FORKS) <= rich.maxFaces(), "clump and stick stay under the limit: " + what);
-                    check(!Recipe.faces(recipe) && Recipe.planeCount(recipe) == 0 && Recipe.cards(recipe) == 0, "and nothing else: " + what);
-                    check(Recipe.clump(limited) == six.tipSize() && Recipe.anchor(limited) == wood && Recipe.twig(limited) == null,
-                            "at the limit of 6 the same clump without the twig, against the wood: " + what);
-                } else if (count >= rich.tipSides()) {
-                    check(Recipe.clump(recipe) == rich.tuftSize() && Recipe.anchor(recipe) == wood, "a tip is a clump of the tuft size against the wood: " + what);
-                    check(Recipe.twig(recipe) == null && !Recipe.faces(recipe) && Recipe.planeCount(recipe) == 0, "and nothing else: " + what);
-                    check(limited == recipe, "the same at the limit of 6: " + what);
-                } else {
-                    check(recipe == ShapeRules.recipe(rich(LeafShape.SHELL), around, 5), "everything else is drawn as shell: " + what);
-                    check(limited == ShapeRules.recipe(settings(LeafShape.SHELL), around, 5), "also at the limit of 6: " + what);
-                }
-                // Something lying on top (snow) keeps the block whole.
-                int loaded = ShapeRules.recipe(rich, Surround.of(open, wood, null, true), 5);
-                check(Recipe.clump(loaded) == 0 && Recipe.faces(loaded), "a block with snow on top stays whole: " + what);
-            }
-        }
-        // A leaf block that touches nothing has nothing to sit against and stays whole.
-        int lone = ShapeRules.recipe(rich, surround(63), 0);
-        check(Recipe.clump(lone) == 0 && Recipe.faces(lone), "a leaf block that touches nothing stays whole");
-        helper.succeed();
-    }
-
-    /** Mixed: outermost tips become clumps on their branch (on a twig if the limit allows), everything else is bushy. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void mixedRules(GameTestHelper helper) {
-        ShapeSettings rich = rich(LeafShape.MIXED);
-        ShapeSettings six = settings(LeafShape.MIXED);
-        for (int open = 1; open < 64; open++) {
-            int count = Integer.bitCount(open);
-            for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
-                int around = Surround.of(open, null, Direction.EAST, false);
-                int recipe = ShapeRules.recipe(rich, around, variant);
-                int limited = ShapeRules.recipe(six, around, variant);
-                String what = "mixed, open " + open + ", variant " + variant;
-                if (count >= rich.clumpSides()) {
-                    check(Recipe.clump(recipe) == rich.clumpSize(), "an outermost tip is a clump: " + what);
-                    check(Recipe.twig(recipe) == Direction.WEST, "on a twig that grows away from the heart of the crown: " + what);
-                    check(Recipe.anchor(recipe) == Direction.WEST, "the clump sits at the far end of its twig: " + what);
-                    check(!Recipe.faces(recipe) && Recipe.planeCount(recipe) == 0 && Recipe.cards(recipe) == 0, "and nothing else: " + what);
-                    check(Recipe.clump(limited) == six.clumpSize() && Recipe.anchor(limited) == Direction.EAST && Recipe.twig(limited) == null,
-                            "at the limit of 6 the same clump without the twig, against the heart of the crown: " + what);
-                    // The clump's face against a covered side is not drawn.
-                    check(Recipe.quadCount(limited, FORKS) == ((open & bit(Direction.EAST)) == 0 ? 5 : 6), "five faces against a covered side, else six: " + what);
-                } else {
-                    check(recipe == ShapeRules.recipe(rich(LeafShape.BUSHY), around, variant), "everything else is drawn as bushy: " + what);
-                    check(limited == ShapeRules.recipe(settings(LeafShape.BUSHY), around, variant), "also at the limit of 6: " + what);
-                }
-                int loaded = ShapeRules.recipe(rich, Surround.of(open, null, Direction.EAST, true), variant);
-                check(Recipe.clump(loaded) == 0 && Recipe.faces(loaded), "a block with snow on top stays whole: " + what);
-            }
-        }
-        helper.succeed();
-    }
-
-    /** The "fewest faces" setting: outer faces and one inner plane if it fits, whatever the shape. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void fastLeavesRules(GameTestHelper helper) {
-        for (LeafShape shape : SHAPES) {
-            for (int open = 1; open < 64; open++) {
-                int count = Integer.bitCount(open);
-                for (int variant = 0; variant < Recipe.VARIANTS; variant++) {
-                    int around = Surround.of(open, Direction.DOWN, null, false);
-                    String what = shape + " with fewest faces, open " + open + ", variant " + variant;
-                    int recipe = ShapeRules.recipe(rich(shape).withFastLeaves(true), around, variant);
-                    check(Recipe.quadCount(recipe, FORKS) == count + 2 && Recipe.planeCount(recipe) == 1, "outer faces and one plane: " + what);
-                    check(Recipe.slantedQuadCount(recipe) == 0 && Recipe.clump(recipe) == 0, "no slanted faces, no clump: " + what);
-                    int limited = ShapeRules.recipe(settings(shape).withFastLeaves(true), around, variant);
-                    check(Recipe.quadCount(limited, FORKS) == (count <= 4 ? count + 2 : count), "at the limit of 6, the plane only where it fits: " + what);
-                }
-            }
-        }
-        helper.succeed();
-    }
-
     /** Numbers outside their range are pulled back into it. */
     @GameTest(template = "empty", batch = "dynamicleaves_rules")
     public static void settingsStayInRange(GameTestHelper helper) {
-        ShapeSettings wild = new ShapeSettings(null, false, 99, 9, 2, 500, -3, 0, 99, 1, null, 99, 99, 1, 99, 1, 2, 99);
-        check(wild.shape() == LeafShape.MIXED, "a missing shape becomes the mod's own");
-        check(wild.maxFaces() == ShapeSettings.MAX_FACES, "the limit on faces at most " + ShapeSettings.MAX_FACES);
-        check(wild.withMaxFaces(1).maxFaces() == ShapeSettings.MIN_FACES, "and at least " + ShapeSettings.MIN_FACES);
-        check(wild.tipSides() == 6, "tip sides at most 6, got " + wild.tipSides());
-        check(wild.clumpSides() == 6, "clump sides not below tip sides, got " + wild.clumpSides());
-        check(wild.cardWidth() == ShapeSettings.MAX_CARD && wild.cardHeight() == ShapeSettings.MIN_CARD, "card sizes in range");
-        check(wild.tuftSize() == ShapeSettings.MIN_CLUMP && wild.tipSize() == ShapeSettings.MAX_CLUMP
-                && wild.clumpSize() == ShapeSettings.MIN_CLUMP, "clump sizes in range");
+        ShapeSettings wild = new ShapeSettings(null, 99, 99, 1, 99, 1, 99, 1);
         check(wild.winterTwigs() == WinterTwigs.NEAR, "a missing choice of winter twigs becomes the mod's own");
         check(wild.twigDepth() == ShapeSettings.MAX_DEPTH, "the twig depth at most " + ShapeSettings.MAX_DEPTH);
-        check(wild.firstSize() == ShapeSettings.MAX_CLUMP && wild.halfSize() == ShapeSettings.MAX_CLUMP,
-                "the clumps of spring in range, the half-grown one not smaller than the first: " + wild.firstSize() + ", " + wild.halfSize());
-        check(wild.twigForks() == MiniBranch.MAX_FORKS && wild.withTwigForks(-4).twigForks() == 0, "the thinner twigs of a mini branch: 0 to " + MiniBranch.MAX_FORKS);
-        check(wild.forks() == wild.twigForks() && wild.withFastLeaves(true).forks() == 0, "with the fewest faces a mini branch has no thinner twigs");
-        check(wild.budSize() == ShapeSettings.MIN_BUD && wild.withBudSize(0).budSize() == 0 && wild.withBudSize(99).budSize() == ShapeSettings.MAX_BUD,
+        check(wild.firstSize() == ShapeSettings.MAX_LEAVES && wild.halfSize() == ShapeSettings.MAX_LEAVES,
+                "the leaves of spring in range, the half-grown ones not smaller than the first: " + wild.firstSize() + ", " + wild.halfSize());
+        check(wild.lastSize() == ShapeSettings.MIN_LEAVES && wild.fallSize() == ShapeSettings.MAX_LEAVES,
+                "the leaves of autumn in range: " + wild.fallSize() + ", " + wild.lastSize());
+        ShapeSettings tiny = new ShapeSettings(WinterTwigs.NONE, -5, 1, 1, -4, -1, 1, 1);
+        check(tiny.twigDepth() == ShapeSettings.MIN_DEPTH && tiny.firstSize() == ShapeSettings.MIN_LEAVES && tiny.halfSize() == ShapeSettings.MIN_LEAVES
+                        && tiny.fallSize() == ShapeSettings.MIN_LEAVES && tiny.lastSize() == ShapeSettings.MIN_LEAVES,
+                "leaves are never smaller than half a block: " + tiny);
+        check(ShapeSettings.MIN_LEAVES == 8 && ShapeSettings.MAX_LEAVES < ShapeRules.WHOLE_BLOCK, "leaves are at least half a block and less than a whole one");
+        ShapeSettings later = new ShapeSettings(WinterTwigs.MORE, 3, 13, 9, 2, 4, 9, 13);
+        check(later.halfSize() == 13 && later.fallSize() == 13, "a spot does not shrink while it grows, nor grow while it shrinks: " + later);
+        check(wild.twigForks() == MiniBranch.MAX_FORKS && tiny.twigForks() == 0 && wild.withTwigForks(-4).twigForks() == 0,
+                "the thinner twigs of a mini branch: 0 to " + MiniBranch.MAX_FORKS);
+        check(wild.budSize() == ShapeSettings.MIN_BUD && tiny.budSize() == 0 && wild.withBudSize(0).budSize() == 0
+                        && wild.withBudSize(99).budSize() == ShapeSettings.MAX_BUD,
                 "a bud is never as thin as its twig, and 0 means none: " + wild.budSize());
-        check(wild.lastSize() == ShapeSettings.MAX_CLUMP && wild.fallSize() == ShapeSettings.MAX_CLUMP,
-                "the clumps of autumn in range, the first not smaller than the last: " + wild.fallSize() + ", " + wild.lastSize());
-        // Every clump size in range fits into a recipe.
-        for (int size = ShapeSettings.MIN_CLUMP; size <= ShapeSettings.MAX_CLUMP; size++) {
-            check(Recipe.clump(Recipe.withClump(Recipe.start(63, 0), size, Direction.DOWN)) == size, "clump size " + size + " fits into a recipe");
-        }
+        check(ShapeSettings.MAX_BUD <= ShapeSettings.MIN_LEAVES, "only buds are smaller than half a block");
         ShapeSettings standard = ShapeSettings.DEFAULT;
-        check(standard.equals(new ShapeSettings(standard.shape(), standard.fastLeaves(), standard.maxFaces(), standard.tipSides(),
-                standard.clumpSides(), standard.cardWidth(), standard.cardHeight(), standard.tuftSize(), standard.tipSize(), standard.clumpSize(),
-                standard.winterTwigs(), standard.twigDepth(), standard.firstSize(), standard.halfSize(),
-                standard.twigForks(), standard.budSize(), standard.fallSize(), standard.lastSize())),
+        check(standard.equals(new ShapeSettings(standard.winterTwigs(), standard.twigDepth(), standard.firstSize(), standard.halfSize(),
+                        standard.twigForks(), standard.budSize(), standard.fallSize(), standard.lastSize())),
                 "the mod's own numbers are all in range");
-        check(standard.maxFaces() == 6, "the mod's own limit is the 6 faces of the unmodded game");
-        check(standard.withShape(LeafShape.SHELL).shape() == LeafShape.SHELL && standard.withFastLeaves(true).fastLeaves()
-                && standard.withMaxFaces(9).maxFaces() == 9 && standard.withWinterTwigs(WinterTwigs.MORE).winterTwigs() == WinterTwigs.MORE,
-                "changed copies");
+        check(standard.firstSize() == 8 && standard.halfSize() == 12 && standard.fallSize() == 12 && standard.lastSize() == 8
+                        && ShapeRules.stageSize(standard, LeafStage.THIN) == 14,
+                "the mod's own sizes: 14, 12 and 8 in autumn, 8 and 12 in spring");
+        check(standard.withWinterTwigs(WinterTwigs.MORE).winterTwigs() == WinterTwigs.MORE, "changed copies");
         helper.succeed();
     }
 
@@ -697,59 +512,6 @@ public final class DynamicLeavesGameTests {
         helper.succeed();
     }
 
-    /** A leaf card is a round, ragged patch cut from the leaf texture, the same every time. */
-    @GameTest(template = "empty", batch = "dynamicleaves_rules")
-    public static void cardPictureIsARoundPatch(GameTestHelper helper) {
-        for (int size : new int[] {16, 32}) {
-            // A made-up leaf texture: about two thirds of its pixels are leaf, in a fixed scatter.
-            int[] texture = new int[size * size];
-            int leafPixels = 0;
-            for (int y = 0; y < size; y++) {
-                for (int x = 0; x < size; x++) {
-                    boolean leaf = PosHash.unit(PosHash.hash(7L, x, y)) < 0.66F;
-                    texture[y * size + x] = leaf ? 0xFF000000 | 0x30A040 + x : 0x00FFFFFF;
-                    leafPixels += leaf ? 1 : 0;
-                }
-            }
-            float textureCoverage = leafPixels / (float) (size * size);
-            int[] card = CardPicture.make(texture, size, 11L);
-            int cardSize = 2 * size;
-            check(card.length == cardSize * cardSize, "a card is twice as wide and tall as the texture");
-            check(Arrays.equals(card, CardPicture.make(texture, size, 11L)), "the same texture and seed give the same card");
-            check(!Arrays.equals(card, CardPicture.make(texture, size, 12L)), "another seed gives another outline");
-            for (int y = 0; y < cardSize; y++) {
-                for (int x = 0; x < cardSize; x++) {
-                    int pixel = card[y * cardSize + x];
-                    check(pixel == 0 || pixel >>> 24 == 255, "a card pixel is fully opaque or empty");
-                    if (pixel != 0) {
-                        int source = texture[Math.floorMod(y + size / 2, size) * size + Math.floorMod(x + size / 2, size)];
-                        check(source >>> 24 == 255 && (source & 0xFFFFFF) == (pixel & 0xFFFFFF), "a card pixel has the color of the leaf texture there");
-                    }
-                    double fromMiddle = Math.hypot(x + 0.5 - size, y + 0.5 - size) / size;
-                    if (fromMiddle > 0.99) {
-                        check(pixel == 0, "nothing of a card lies outside its round outline (" + x + "," + y + " of " + cardSize + ")");
-                    }
-                }
-            }
-            // The four corner pixels of the middle are well inside the outline: the texture shows there.
-            int inside = 0;
-            int insideLeaf = 0;
-            for (int y = cardSize / 2 - size / 4; y < cardSize / 2 + size / 4; y++) {
-                for (int x = cardSize / 2 - size / 4; x < cardSize / 2 + size / 4; x++) {
-                    inside++;
-                    insideLeaf += card[y * cardSize + x] != 0 ? 1 : 0;
-                }
-            }
-            check(Math.abs(insideLeaf / (float) inside - textureCoverage) < 0.12F,
-                    "the middle of a card is as full as the texture: " + insideLeaf + " of " + inside + ", texture " + textureCoverage);
-            float coverage = CardPicture.coverage(card);
-            // A disc of radius 13 on a 32 grid covers 52 % of the square; the rim is loose.
-            check(coverage > 0.40F * textureCoverage && coverage < 0.56F * textureCoverage,
-                    "a card covers about half of what the texture would, got " + coverage + " for texture " + textureCoverage);
-        }
-        check(CardPicture.coverage(new int[0]) == 0.0F, "an empty picture covers nothing");
-        helper.succeed();
-    }
 
     // ------------------------------------------------------------------
     // Real trees
@@ -828,12 +590,17 @@ public final class DynamicLeavesGameTests {
         helper.succeed();
     }
 
-    /** Snow lying on a leaf block keeps it whole, read from real blocks. */
+    /**
+     * What a leaf block leans on, read from real blocks: another leaf block
+     * below, and snow lying on top, which a smaller leaf spot must hold up.
+     */
     @GameTest(template = "empty", batch = "dynamicleaves_rules")
     public static void snowOnTopIsSeen(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         Block oakLeaves = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(ResourceLocation.parse("dynamictrees:oak_leaves"));
         check(oakLeaves instanceof DynamicLeavesBlock, "Dynamic Trees' oak leaves exist");
+        ShapeSettings settings = ShapeSettings.DEFAULT;
+        int fall = settings.fallSize();
         BlockPos leaf = helper.absolutePos(new BlockPos(3, 2, 3));
         // Flags 2 and 16: tell the clients, but let no neighbor react. A leaf
         // block in thin air would otherwise be removed by Dynamic Trees.
@@ -846,10 +613,12 @@ public final class DynamicLeavesGameTests {
         check(Surround.wood(alone) == null && Surround.heart(alone) == null && Surround.support(alone) == null
                         && Surround.grow(alone) == Direction.UP,
                 "with no wood and no leaves around it hangs on to nothing, and a twig would grow up");
-        int aloneRecipe = ShapeRules.recipe(settings(LeafShape.MIXED), alone, 0);
-        check(Recipe.clump(aloneRecipe) == 0 && Recipe.quadCount(aloneRecipe, FORKS) == 6, "mixed draws it as a whole block with six faces");
+        check(ShapeRules.recipe(settings, alone, 0, LeafStage.FULL, false) == Recipe.NONE, "in full leaf it is the game's own block");
+        int aloneRecipe = ShapeRules.recipe(settings, alone, 0, LeafStage.THINNER, false);
+        check(!Recipe.boxed(aloneRecipe) && Recipe.quadCount(aloneRecipe, settings.twigForks()) == 0,
+                "with fewer leaves and nothing to lean on it would hang in the air: nothing is drawn");
 
-        // On top of a better supplied leaf block it is an outermost tip: a clump that sits on that block.
+        // On top of a better supplied leaf block it is an outermost tip: a smaller one sits on that block.
         level.setBlock(leaf.below(), oakLeaves.defaultBlockState().setValue(LeavesBlock.DISTANCE, 4), 2 | 16);
         level.setBlock(leaf, oakLeaves.defaultBlockState().setValue(LeavesBlock.DISTANCE, 1), 2 | 16);
         state = level.getBlockState(leaf);
@@ -857,17 +626,18 @@ public final class DynamicLeavesGameTests {
         check(Surround.openCount(tip) == 5 && !Surround.isOpen(tip, Direction.DOWN), "the leaf block below covers the bottom side");
         check(Surround.heart(tip) == Direction.DOWN && Surround.support(tip) == Direction.DOWN && Surround.grow(tip) == Direction.UP,
                 "the better supplied leaf block marks the heart; the tip hangs on to it and a twig grows away from it");
-        int tipRecipe = ShapeRules.recipe(settings(LeafShape.MIXED), tip, 0);
-        check(Recipe.clump(tipRecipe) == ShapeSettings.DEFAULT.clumpSize() && Recipe.anchor(tipRecipe) == Direction.DOWN,
-                "mixed draws it as a clump sitting on the block below");
-        check(Recipe.quadCount(tipRecipe, FORKS) == 5, "from five faces: the one against the block below is left out");
+        int tipRecipe = ShapeRules.recipe(settings, tip, 0, LeafStage.THINNER, false);
+        check(Recipe.boxed(tipRecipe) && Recipe.boxSize(tipRecipe) == fall && Recipe.boxJoined(tipRecipe) == bit(Direction.DOWN),
+                "with fewer leaves it is a leaf box sitting on the block below");
+        check(Recipe.quadCount(tipRecipe, settings.twigForks()) == Recipe.FACES_PER_BOX, "from six faces");
 
         level.setBlock(leaf.above(), Blocks.SNOW.defaultBlockState(), 2 | 16);
         int snowed = Surround.read(level, leaf, state);
         check(Surround.loaded(snowed), "a layer of snow on top is seen");
         check(Surround.isOpen(snowed, Direction.UP), "a layer of snow does not cover the top side");
-        int recipe = ShapeRules.recipe(settings(LeafShape.MIXED), snowed, 0);
-        check(Recipe.clump(recipe) == 0 && Recipe.faces(recipe), "with snow on top the block stays whole");
+        int recipe = ShapeRules.recipe(settings, snowed, 0, LeafStage.THINNER, false);
+        check(Recipe.boxed(recipe) && Recipe.boxJoined(recipe) == (bit(Direction.DOWN) | bit(Direction.UP)),
+                "with snow on top the leaf box reaches up to it, so that the snow does not hang in the air");
 
         // A full block on a side covers it and is no load.
         level.setBlock(leaf.above(), Blocks.STONE.defaultBlockState(), 2 | 16);
@@ -877,6 +647,10 @@ public final class DynamicLeavesGameTests {
         check(!Surround.isOpen(covered, Direction.EAST), "another leaf block covers the east side");
         check(Surround.heart(covered) == Direction.DOWN, "the best supplied neighbor stays the heart");
         check(Surround.openCount(covered) == 3, "three sides stay open");
+        // Read as when the neighboring leaf blocks have no leaves, the sides toward them are open.
+        int bare = Surround.read(level, leaf, level.getBlockState(leaf), new BlockPos.MutableBlockPos(), Surround.NO_LEAF_COVERS);
+        check(Surround.isOpen(bare, Direction.EAST) && Surround.isOpen(bare, Direction.DOWN) && !Surround.isOpen(bare, Direction.UP),
+                "a side toward a leaf block without leaves is open; the stone still covers");
 
         for (BlockPos pos : List.of(leaf, leaf.above(), leaf.east(), leaf.below())) {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
@@ -999,25 +773,23 @@ public final class DynamicLeavesGameTests {
             }
         }
 
+
         /**
-         * All checks on a real tree.
+         * All checks on a real tree in full leaf.
          *
          * @param fullCrown whether the tree has a full, rounded crown with
-         *                  leaf blocks buried inside it; then the shapes
-         *                  must also save faces against the unmodded game
+         *                  leaf blocks buried inside it
          */
         void checkAll(boolean fullCrown) {
             check(leaves.size() >= 40, "the " + species + " has leaves: " + leaves.size());
             int buried = 0;
             int nextToWood = 0;
+            int[] byOpenSides = new int[7];
             for (BlockPos leaf : leaves) {
                 BlockState state = level.getBlockState(leaf);
                 int around = Surround.read(level, leaf, state);
                 buried += Surround.open(around) == 0 ? 1 : 0;
-                check(Surround.sheltered(around) == (Surround.open(around) == 0),
-                        "in full leaf, a block is sheltered exactly if it is buried, at " + leaf);
-                check(Surround.sheltered(Surround.read(level, leaf, state, new BlockPos.MutableBlockPos(), Surround.NO_LEAF_COVERS))
-                        == Surround.sheltered(around), "whether a block is sheltered does not depend on its neighbors' leaves, at " + leaf);
+                byOpenSides[Surround.openCount(around)]++;
                 // Neighbors agree about the side between them.
                 for (Direction side : DIRECTIONS) {
                     BlockPos near = leaf.relative(side);
@@ -1036,10 +808,14 @@ public final class DynamicLeavesGameTests {
                     nextToWood++;
                     check(TreeHelper.isBranch(level.getBlockState(leaf.relative(wood))), "the wood side really has a branch, at " + leaf);
                     check(Surround.grow(around) == wood.getOpposite(), "a twig grows away from the branch, at " + leaf);
+                    check((Surround.woodSides(around) & bit(wood)) != 0, "the branch is one of the sides a leaf box leans on, at " + leaf);
                 } else {
                     for (Direction side : DIRECTIONS) {
-                        check(!TreeHelper.isBranch(level.getBlockState(leaf.relative(side))), "a branch next to a leaf block is noticed, at " + leaf);
+                        BlockState other = level.getBlockState(leaf.relative(side));
+                        check(!TreeHelper.isBranch(other), "a branch next to a leaf block is noticed, at " + leaf + " " + side + " of the " + species
+                                + ": " + other + (other.isSolidRender(level, leaf.relative(side)) ? " (a full block)" : ""));
                     }
+                    check(Surround.woodSides(around) == 0, "no branch to lean on where there is none, at " + leaf);
                     Direction heart = Surround.heart(around);
                     if (heart != null) {
                         BlockState inner = level.getBlockState(leaf.relative(heart));
@@ -1053,39 +829,8 @@ public final class DynamicLeavesGameTests {
             if (fullCrown) {
                 check(buried * 20 >= leaves.size(), "a full crown has buried leaf blocks: " + buried + " of " + leaves.size());
             }
-
-            // How many faces each shape needs, against the unmodded game's 6 per leaf block.
-            int[] byOpenSides = new int[7];
-            for (BlockPos leaf : leaves) {
-                byOpenSides[Surround.openCount(Surround.read(level, leaf, level.getBlockState(leaf)))]++;
-            }
-            StringBuilder report = new StringBuilder();
-            List<String> wrong = new ArrayList<>();
-            for (LeafShape shape : SHAPES) {
-                double[] faces = faces(settings(shape));
-                double[] rich = faces(rich(shape));
-                report.append(String.format(Locale.ROOT, "; %s %.2f (%.2f slanted, most %d; without limit %.2f)",
-                        shape.name().toLowerCase(Locale.ROOT), faces[0], faces[1], (int) faces[2], rich[0]));
-                if (faces[2] > PLAIN_FACES) {
-                    wrong.add(shape + " draws a leaf block of the " + species + " from " + (int) faces[2] + " faces");
-                }
-                if (fullCrown && faces[0] > MOST_FACES_FULL_CROWN) {
-                    wrong.add(shape + " needs " + faces[0] + " faces per leaf block of the " + species + ", limit " + MOST_FACES_FULL_CROWN);
-                }
-                if (rich[2] > ShapeSettings.MAX_FACES) {
-                    wrong.add(shape + " without limit draws a leaf block of the " + species + " from " + (int) rich[2] + " faces");
-                }
-            }
-            double[] fast = faces(settings(LeafShape.MIXED).withFastLeaves(true));
-            report.append(String.format(Locale.ROOT, "; fewest faces %.2f", fast[0]));
-            double[] solid = faces(null);
-            report.append(String.format(Locale.ROOT, "; not see-through %.2f", solid[0]));
-            DynamicLeaves.LOGGER.info("Dynamic Leaves test: {} with {} leaf blocks, by open sides 0 to 6: {}: faces per leaf block (unmodded 6.00){}",
-                    species, leaves.size(), Arrays.toString(byOpenSides), report);
-            check(wrong.isEmpty(), String.join("; ", wrong));
-            check(fast[2] <= PLAIN_FACES && fast[1] == 0.0, "with fewest faces, no leaf block over 6 faces and nothing at a slant");
-            check(fast[0] <= faces(settings(LeafShape.SHELL))[0], "fewest faces needs no more than shell");
-            check(solid[0] <= fast[0], "leaves that are not see-through need the fewest of all");
+            DynamicLeaves.LOGGER.info("Dynamic Leaves test: {} with {} leaf blocks, {} next to a branch, by open sides 0 to 6: {}",
+                    species, leaves.size(), nextToWood, Arrays.toString(byOpenSides));
         }
 
         /**
@@ -1110,76 +855,63 @@ public final class DynamicLeavesGameTests {
             long steps = (long) year.yearLength() * rules.stepsPerDay();
             long winterStart = (long) (year.firstDayOfYear(Season.WINTER) - 1) * rules.stepsPerDay();
             StringBuilder report = new StringBuilder();
-            // Every shape, also the plain one, at the limit of 6; and the mixed shape with more twigs and without a limit.
-            List<ShapeSettings> looks = new ArrayList<>();
-            for (LeafShape shape : LeafShape.values()) {
-                looks.add(settings(shape));
-            }
-            looks.add(rich(LeafShape.MIXED).withWinterTwigs(WinterTwigs.MORE));
-            for (ShapeSettings shape : looks) {
-                boolean plain = shape.shape() == LeafShape.PLAIN;
-                int[] summer = new int[count];
+            // The mod's own settings, and with more twigs on bare trees.
+            for (ShapeSettings shape : List.of(ShapeSettings.DEFAULT, ShapeSettings.DEFAULT.withWinterTwigs(WinterTwigs.MORE))) {
+                int forks = shape.twigForks();
                 for (int i = 0; i < count; i++) {
-                    summer[i] = look.recipe(shape, null, null, level, leaves.get(i), states[i]);
-                    check(plain ? summer[i] == Recipe.NONE : summer[i] == ShapeRules.recipe(shape,
-                                    Surround.read(level, leaves.get(i), states[i]), ShapeRules.variant(leaves.get(i).getX(), leaves.get(i).getY(), leaves.get(i).getZ())),
-                            "without a clock a leaf block is drawn as in full leaf, at " + leaves.get(i));
+                    check(look.recipe(shape, null, null, level, leaves.get(i), states[i]) == Recipe.NONE,
+                            "without a clock every leaf block is in full leaf and is the game's own, at " + leaves.get(i));
                 }
-                double summerFaces = 0;
                 double winterFaces = 0;
                 double mostFaces = 0;
-                double mostLeafFaces = 0;
                 long mostAt = 0;
                 int twigs = 0;
                 // A kind that keeps its leaves is the same at every step; a few steps show it.
                 for (long step = 0; step < steps; step += sheds ? 1 : 37) {
                     LeafClock clock = LeafClock.of(rules, year, step);
-                    String when = species + ", " + shape.shape() + ", step " + step;
+                    String when = species + ", " + shape.winterTwigs() + " twigs, step " + step;
                     long faces = 0;
-                    long leafFaces = 0;
                     int bare = 0;
                     int twigsNow = 0;
+                    String notBare = "";
                     for (int i = 0; i < count; i++) {
                         BlockPos leaf = leaves.get(i);
                         LeafStage stage = look.stage(clock, level, states[i], leaf.getX(), leaf.getY(), leaf.getZ());
                         int recipe = look.recipe(shape, clock, level, level, leaf, states[i]);
-                        if (!sheds || clock.allFull()) {
-                            check(stage == LeafStage.FULL && recipe == summer[i], "in full leaf, and drawn as without a clock, at " + leaf + ": " + when);
+                        if (stage != LeafStage.BARE && notBare.isEmpty()) {
+                            notBare = ", for one " + stage + " at " + leaf + " with supply number " + Surround.depth(states[i]);
                         }
-                        if (recipe == Recipe.NONE) {
-                            check(plain && stage == LeafStage.FULL, "only a plain block in full leaf is left to the model it had before: " + when);
+                        if (!sheds || clock.allFull()) {
+                            check(stage == LeafStage.FULL, "in full leaf, at " + leaf + ": " + when);
+                        }
+                        if (stage == LeafStage.FULL) {
+                            check(recipe == Recipe.NONE, "a block in full leaf is the game's own, at " + leaf + ": " + when);
                             faces += PLAIN_FACES;
-                            leafFaces += PLAIN_FACES;
                             continue;
                         }
-                        check(Recipe.stage(recipe) == stage, "the recipe carries the stage of the block, at " + leaf + ": " + when);
-                        // The limit is about the leaves, and the stick under a clump in full leaf. A mini branch is counted apart.
-                        int quads = Recipe.leafQuadCount(recipe) + (Recipe.stemOnly(recipe) ? Recipe.FACES_PER_STEM : 0);
-                        check(quads <= shape.maxFaces(), "never more faces of leaves than the limit, got " + quads + " at " + leaf + ": " + when);
-                        leafFaces += quads;
-                        faces += Recipe.quadCount(recipe, shape.forks());
+                        check(recipe >= 0 && Recipe.stage(recipe) == stage, "the recipe carries the stage of the block, at " + leaf + ": " + when);
+                        check(Recipe.leafQuadCount(recipe) <= PLAIN_FACES,
+                                "never more faces of leaves than the game's 6, got " + Recipe.leafQuadCount(recipe) + " at " + leaf + ": " + when);
+                        faces += Recipe.quadCount(recipe, forks);
                         bare += stage == LeafStage.BARE ? 1 : 0;
                         twigsNow += Recipe.twig(recipe) != null && stage == LeafStage.BARE ? 1 : 0;
-                        if (plain || !sheds) {
+                        if (!sheds) {
                             continue;
                         }
-                        // Neighbors agree: a side toward a leaf block is open exactly if that block does not cover.
+                        // Neighbors agree: a side toward a leaf block is open exactly if that block has no leaves.
                         for (Direction side : DIRECTIONS) {
                             BlockPos near = leaf.relative(side);
                             BlockState other = level.getBlockState(near);
                             if (other.getBlock() instanceof LeavesBlock) {
-                                boolean covers = look.stage(clock, level, other, near.getX(), near.getY(), near.getZ()).covers();
-                                check((Recipe.open(recipe) >> side.ordinal() & 1) == (covers ? 0 : 1),
+                                boolean leafy = !look.stage(clock, level, other, near.getX(), near.getY(), near.getZ()).leafless();
+                                check((Recipe.open(recipe) >> side.ordinal() & 1) == (leafy ? 0 : 1),
                                         "a side toward a leaf block is open exactly if that block has lost its leaves, at " + leaf + " " + side + ": " + when);
                             }
                         }
                     }
                     double perBlock = faces / (double) count;
-                    if (clock.allFull()) {
-                        summerFaces = perBlock;
-                    }
                     if (step >= winterStart) {
-                        check(!sheds || bare == count, "in winter every leaf block of a tree that sheds is bare: " + when);
+                        check(!sheds || bare == count, "in winter every leaf block of a tree that sheds is bare: " + when + ", " + bare + " of " + count + notBare);
                         winterFaces = perBlock;
                         twigs = twigsNow;
                     }
@@ -1187,41 +919,12 @@ public final class DynamicLeavesGameTests {
                         mostFaces = perBlock;
                         mostAt = step;
                     }
-                    mostLeafFaces = Math.max(mostLeafFaces, leafFaces / (double) count);
                 }
-                check(mostLeafFaces <= Math.max(PLAIN_FACES, shape.maxFaces()), "the year's most faces of leaves per leaf block stay within the limit");
-                report.append(String.format(Locale.ROOT, "; %s%s summer %.2f, winter %.2f (%d mini branches), most %.2f on day %d (leaves alone at most %.2f)",
-                        shape.shape().name().toLowerCase(Locale.ROOT), shape.maxFaces() > PLAIN_FACES ? " without limit, more twigs" : "",
-                        summerFaces, winterFaces, twigs, mostFaces, mostAt / rules.stepsPerDay() + 1, mostLeafFaces));
+                report.append(String.format(Locale.ROOT, "; %s twigs: winter %.2f (%d mini branches), most %.2f on day %d",
+                        shape.winterTwigs().name().toLowerCase(Locale.ROOT), winterFaces, twigs, mostFaces, mostAt / rules.stepsPerDay() + 1));
             }
-            DynamicLeaves.LOGGER.info("Dynamic Leaves test: {} through the year, {} leaf blocks, faces per leaf block{}", species, count, report);
-        }
-
-        /**
-         * The faces of this tree's leaf blocks for the given settings: the
-         * average per leaf block, the average of those that stand at a
-         * slant, and the most any one block needs. With no settings: the
-         * faces where leaves are not see-through.
-         */
-        private double[] faces(ShapeSettings settings) {
-            long faces = 0;
-            long slanted = 0;
-            int most = 0;
-            for (BlockPos leaf : leaves) {
-                int around = Surround.read(level, leaf, level.getBlockState(leaf));
-                int variant = ShapeRules.variant(leaf.getX(), leaf.getY(), leaf.getZ());
-                int count;
-                if (settings == null) {
-                    count = Recipe.solidQuadCount(ShapeRules.recipe(ShapeSettings.DEFAULT, around, variant), FORKS);
-                } else {
-                    int recipe = ShapeRules.recipe(settings, around, variant);
-                    count = Recipe.quadCount(recipe, settings.forks());
-                    slanted += Recipe.slantedQuadCount(recipe);
-                }
-                faces += count;
-                most = Math.max(most, count);
-            }
-            return new double[] {faces / (double) leaves.size(), slanted / (double) leaves.size(), most};
+            DynamicLeaves.LOGGER.info("Dynamic Leaves test: {} through the year, {} leaf blocks, faces per leaf block (summer {}, the game's own){}",
+                    species, count, PLAIN_FACES, report);
         }
     }
 }

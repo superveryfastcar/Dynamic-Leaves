@@ -1,7 +1,7 @@
 package io.github.superveryfastcar.dynamicleaves.client.model;
 
 import io.github.superveryfastcar.dynamicleaves.shape.MiniBranch;
-import javax.annotation.Nullable;
+import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
@@ -9,24 +9,20 @@ import net.neoforged.neoforge.client.model.pipeline.QuadBakingVertexConsumer;
 import org.joml.Vector3f;
 
 /**
- * Makes the faces of the pieces a leaf block is drawn from: outer faces,
- * inner planes, cards, clumps and the boxes of mini branches (see
- * {@link io.github.superveryfastcar.dynamicleaves.shape.Recipe}).
+ * Makes the faces of the pieces a leaf spot with fewer leaves is drawn
+ * from: leaf boxes, buds and the boxes of mini branches (see
+ * {@link io.github.superveryfastcar.dynamicleaves.shape.Recipe}). A leaf
+ * block in full leaf is the game's own and gets nothing from here.
  *
  * <p>All measures are in pixels of a block, 0 to 16 from one side to the
  * other. A face is given by four corners, counter-clockwise as seen from
- * its front; the game only draws a face from its front, so every piece that
- * is seen from both sides is made of two faces back to back.</p>
+ * its front; the game only draws a face from its front.</p>
  *
  * <p>The faces made here are kept by the model and handed out again and
  * again, so nothing in this class runs while a chunk is being built, except
  * the first time a piece is needed.</p>
  */
 final class QuadMaker {
-
-    /** The corners of a whole picture (bottom left, bottom right, top right, top left): across and down, in 16ths. */
-    private static final float[] PICTURE_U = {0, 16, 16, 0};
-    private static final float[] PICTURE_V = {16, 16, 0, 0};
 
     /** The six directions, and for each the axis it lies along (0 = x, 1 = y, 2 = z). */
     private static final Direction[] DIRECTIONS = Direction.values();
@@ -41,138 +37,10 @@ final class QuadMaker {
     }
 
     /**
-     * One outer face of the block's cube.
-     *
-     * @param sprite the leaf texture
-     * @param side   which side of the cube
-     * @param turn   by how many quarter turns the picture is turned, so
-     *               that neighboring faces do not repeat each other
-     * @param tint   the tint number of the leaf block's own faces
-     */
-    static BakedQuad face(TextureAtlasSprite sprite, Direction side, int turn, int tint) {
-        Vector3f[] corners = switch (side) {
-            case DOWN -> new Vector3f[] {at(0, 0, 0), at(16, 0, 0), at(16, 0, 16), at(0, 0, 16)};
-            case UP -> new Vector3f[] {at(0, 16, 16), at(16, 16, 16), at(16, 16, 0), at(0, 16, 0)};
-            case NORTH -> new Vector3f[] {at(16, 0, 0), at(0, 0, 0), at(0, 16, 0), at(16, 16, 0)};
-            case SOUTH -> new Vector3f[] {at(0, 0, 16), at(16, 0, 16), at(16, 16, 16), at(0, 16, 16)};
-            case WEST -> new Vector3f[] {at(0, 0, 0), at(0, 0, 16), at(0, 16, 16), at(0, 16, 0)};
-            case EAST -> new Vector3f[] {at(16, 0, 16), at(16, 0, 0), at(16, 16, 0), at(16, 16, 16)};
-        };
-        float[] u = new float[4];
-        float[] v = new float[4];
-        for (int i = 0; i < 4; i++) {
-            u[i] = PICTURE_U[i + turn & 3];
-            v[i] = PICTURE_V[i + turn & 3];
-        }
-        return quad(sprite, corners, u, v, tint, true, true);
-    }
-
-    /**
-     * An inner plane through the middle of the block, seen from both sides.
-     *
-     * @param sprite the leaf texture
-     * @param axis   the axis the plane lies across: 0 = x (it faces west
-     *               and east), 1 = y, 2 = z
-     * @param turn   by how many quarter turns the picture is turned
-     * @param tint   the tint number of the leaf block's own faces
-     * @return two faces, back to back
-     */
-    static BakedQuad[] plane(TextureAtlasSprite sprite, int axis, int turn, int tint) {
-        Vector3f[] corners = switch (axis) {
-            case 0 -> new Vector3f[] {at(8, 0, 16), at(8, 0, 0), at(8, 16, 0), at(8, 16, 16)};
-            case 1 -> new Vector3f[] {at(0, 8, 16), at(16, 8, 16), at(16, 8, 0), at(0, 8, 0)};
-            default -> new Vector3f[] {at(0, 0, 8), at(16, 0, 8), at(16, 16, 8), at(0, 16, 8)};
-        };
-        float[] u = new float[4];
-        float[] v = new float[4];
-        float[] backU = new float[4];
-        float[] backV = new float[4];
-        for (int i = 0; i < 4; i++) {
-            u[i] = PICTURE_U[i + turn & 3];
-            v[i] = PICTURE_V[i + turn & 3];
-            backU[i] = PICTURE_U[3 - i + turn & 3];
-            backV[i] = PICTURE_V[3 - i + turn & 3];
-        }
-        return new BakedQuad[] {
-                quad(sprite, corners, u, v, tint, true, true),
-                quad(sprite, new Vector3f[] {corners[3], corners[2], corners[1], corners[0]}, backU, backV, tint, true, true)};
-    }
-
-    /**
-     * A leaf card: an upright plane with a round leaf picture that stands
-     * at a slant and reaches out past the block, seen from both sides.
-     *
-     * <p>The card is turned 22.5 degrees off the block's sides, plus a
-     * quarter of a quarter turn per variant, and the second card of a
-     * block stands across the first. It is never at 45 degrees, where the
-     * cards of diagonal neighbors would lie in the same plane and flicker.
-     * It also sits a pixel or so off the middle, a different way per
-     * variant.</p>
-     *
-     * @param sprite  the card picture, twice as wide and tall as a leaf texture
-     * @param variant the position's variant, 0 to 15
-     * @param index   0 for the first card of a block, 1 for the second
-     * @param width   how wide the card is, in pixels
-     * @param height  how tall the card is, in pixels
-     * @param tint    the tint number of the leaf block's own faces
-     * @return two faces, back to back
-     */
-    static BakedQuad[] card(TextureAtlasSprite sprite, int variant, int index, int width, int height, int tint) {
-        double angle = Math.toRadians(22.5 + 45.0 * (variant & 3) + 90.0 * index);
-        float halfX = (float) Math.cos(angle) * width / 2.0F;
-        float halfZ = (float) Math.sin(angle) * width / 2.0F;
-        float middleX = 8.0F + ((variant >> 2 & 1) * 2 - 1) * (index == 0 ? 1.0F : -1.5F);
-        float middleZ = 8.0F + ((variant >> 3 & 1) * 2 - 1) * (index == 0 ? 1.5F : -1.0F);
-        float middleY = 8.0F + index;
-        float low = middleY - height / 2.0F;
-        float high = middleY + height / 2.0F;
-        // The card shows the middle part of its picture at the same size as
-        // the leaves on the block's faces: 32 pixels of picture would fill a
-        // card 32 wide. Positions in the picture are in 16ths of it.
-        float left = (32 - width) / 4.0F;
-        float top = (32 - height) / 4.0F;
-        Vector3f a = at(middleX - halfX, low, middleZ - halfZ);
-        Vector3f b = at(middleX + halfX, low, middleZ + halfZ);
-        Vector3f c = at(middleX + halfX, high, middleZ + halfZ);
-        Vector3f d = at(middleX - halfX, high, middleZ - halfZ);
-        return twoSided(sprite, a, b, c, d, left, 16.0F - left, 16.0F - top, top, tint, false, true);
-    }
-
-    /**
-     * A clump: a small cube of leaves. It sits against one side of the
-     * block (its anchor), in the middle of that side, or in the middle of
-     * the block if it has no anchor. Each of its faces shows the middle
-     * of the leaf picture ({@link #cube}).
-     *
-     * @param sprite the leaf texture
-     * @param size   the side of the cube in pixels
-     * @param anchor the side of the block the cube sits against, or null
-     * @param tint   the tint number of the leaf block's own faces
-     * @return six faces, in the order of {@link Direction#ordinal()}, so
-     *         that the caller can leave out one that cannot be seen
-     */
-    static BakedQuad[] clump(TextureAtlasSprite sprite, int size, @Nullable Direction anchor, int tint) {
-        // The cube's extent along x, y and z.
-        float[] lo = {8.0F - size / 2.0F, 8.0F - size / 2.0F, 8.0F - size / 2.0F};
-        float[] hi = {8.0F + size / 2.0F, 8.0F + size / 2.0F, 8.0F + size / 2.0F};
-        if (anchor != null) {
-            int axis = anchor.getAxis().ordinal();
-            if (anchor.getAxisDirection() == Direction.AxisDirection.POSITIVE) {
-                hi[axis] = 16.0F;
-                lo[axis] = 16.0F - size;
-            } else {
-                lo[axis] = 0.0F;
-                hi[axis] = size;
-            }
-        }
-        return cube(sprite, lo, hi, tint);
-    }
-
-    /**
-     * A tuft: a small cube of leaves on a mini branch. It sits in the
-     * middle of the block across the direction the mini branch grows in,
-     * and along that direction wherever the caller says: around the end of
-     * the main twig.
+     * A bud: a small cube of leaves on the end of a mini branch, in the
+     * days before the first leaves of spring. It sits in the middle of the
+     * block across the direction the mini branch grows in, and along that
+     * direction wherever the caller says: around the end of the main twig.
      *
      * @param sprite the leaf texture
      * @param size   the side of the cube in pixels
@@ -183,7 +51,7 @@ final class QuadMaker {
      * @param tint   the tint number of the leaf block's own faces
      * @return six faces, in the order of {@link Direction#ordinal()}
      */
-    static BakedQuad[] tuft(TextureAtlasSprite sprite, int size, Direction grow, int end, int tint) {
+    static BakedQuad[] bud(TextureAtlasSprite sprite, int size, Direction grow, int end, int tint) {
         float[] lo = {8.0F - size / 2.0F, 8.0F - size / 2.0F, 8.0F - size / 2.0F};
         float[] hi = {8.0F + size / 2.0F, 8.0F + size / 2.0F, 8.0F + size / 2.0F};
         int axis = grow.getAxis().ordinal();
@@ -200,10 +68,8 @@ final class QuadMaker {
     /**
      * A cube of leaves inside the block. Each of its faces shows the
      * middle of the leaf picture, as much of it as the face is large,
-     * wherever in the block the cube sits. The leaves of a picture go
-     * from the outside in while they fall, so the middle is where its
-     * last leaves are: a small cube stays a tuft of leaves and does not
-     * end as a few specks from the picture's rim.
+     * wherever in the block the cube sits, so that a bud shows the dense
+     * heart of the picture and not a few specks from its rim.
      *
      * @param lo where the cube starts along x, y and z, in pixels
      * @param hi where it ends
@@ -242,6 +108,89 @@ final class QuadMaker {
         faces[Direction.EAST.ordinal()] = quad(sprite, new Vector3f[] {at(x1, y0, z1), at(x1, y0, z0), at(x1, y1, z0), at(x1, y1, z1)},
                 acrossZ, downY, tint, true, true);
         return faces;
+    }
+
+    /**
+     * A leaf box: the leaves of a spot that is drawn smaller than a whole
+     * block ({@link io.github.superveryfastcar.dynamicleaves.shape.Recipe}),
+     * where {@link ShapeRules#boxBounds} puts it.
+     *
+     * <p>Each face shows the part of the leaf picture that a whole block
+     * would show at the same place. So the faces of boxes that meet, and
+     * of a box and the whole block next to it, carry on from one to the
+     * other without a seam.</p>
+     *
+     * @param sprite the leaf texture
+     * @param size   the size of the box in pixels
+     * @param free   the sides the box is not joined on, one bit per
+     *               direction in the order of {@link Direction#ordinal()}
+     * @param tint   the tint number of the leaf block's own faces
+     * @return six faces, in the order of {@link Direction#ordinal()}
+     */
+    static BakedQuad[] leafBox(TextureAtlasSprite sprite, int size, int free, int tint) {
+        float[] bounds = ShapeRules.boxBounds(size, free);
+        float[] lo = {bounds[0], bounds[1], bounds[2]};
+        float[] hi = {bounds[3], bounds[4], bounds[5]};
+        BakedQuad[] faces = new BakedQuad[6];
+        for (Direction side : DIRECTIONS) {
+            faces[side.ordinal()] = inPlace(sprite, side, lo, hi, tint);
+        }
+        return faces;
+    }
+
+    /**
+     * One face of a box of leaves that shows the part of the leaf picture
+     * a whole block would show at the same place.
+     *
+     * <p>Every face takes the game's soft shadows, as the faces of a
+     * whole leaf block do. For a face that is drawn back into its block
+     * that takes two patches, or the game would shade it much darker than
+     * a whole block's face in the same place: see
+     * {@link io.github.superveryfastcar.dynamicleaves.shape.LeafShade}.</p>
+     *
+     * @param side which face of the box
+     * @param lo   where the box starts along x, y and z, in pixels
+     * @param hi   where it ends
+     */
+    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint) {
+        float[][] points = corners(side, lo, hi);
+        Vector3f[] corners = new Vector3f[4];
+        float[] u = new float[4];
+        float[] v = new float[4];
+        for (int i = 0; i < 4; i++) {
+            float x = points[i][0];
+            float y = points[i][1];
+            float z = points[i][2];
+            corners[i] = at(x, y, z);
+            // The picture positions the game gives the corners of a whole block's face.
+            switch (side) {
+                case DOWN -> {
+                    u[i] = x;
+                    v[i] = 16.0F - z;
+                }
+                case UP -> {
+                    u[i] = x;
+                    v[i] = z;
+                }
+                case NORTH -> {
+                    u[i] = 16.0F - x;
+                    v[i] = 16.0F - y;
+                }
+                case SOUTH -> {
+                    u[i] = x;
+                    v[i] = 16.0F - y;
+                }
+                case WEST -> {
+                    u[i] = z;
+                    v[i] = 16.0F - y;
+                }
+                case EAST -> {
+                    u[i] = 16.0F - z;
+                    v[i] = 16.0F - y;
+                }
+            }
+        }
+        return quad(sprite, corners, u, v, tint, true, true);
     }
 
     /**
@@ -360,21 +309,6 @@ final class QuadMaker {
             case WEST -> at(16 - y, x, z);
             case UP -> at(x, y, z);
         };
-    }
-
-    /**
-     * A flat piece seen from both sides. The corners go bottom left, bottom
-     * right, top right, top left as seen from the front. {@code left} and
-     * {@code right} are the picture's edges across, {@code bottom} and
-     * {@code top} its edges down, in 16ths of the picture.
-     */
-    private static BakedQuad[] twoSided(TextureAtlasSprite sprite, Vector3f a, Vector3f b, Vector3f c, Vector3f d,
-                                        float left, float right, float bottom, float top, int tint, boolean shade, boolean occlusion) {
-        return new BakedQuad[] {
-                quad(sprite, new Vector3f[] {a, b, c, d}, new float[] {left, right, right, left},
-                        new float[] {bottom, bottom, top, top}, tint, shade, occlusion),
-                quad(sprite, new Vector3f[] {d, c, b, a}, new float[] {left, right, right, left},
-                        new float[] {top, top, bottom, bottom}, tint, shade, occlusion)};
     }
 
     /**

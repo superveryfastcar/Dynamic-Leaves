@@ -5,7 +5,7 @@ import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.client.fall.FallingLeaves;
 import io.github.superveryfastcar.dynamicleaves.client.fall.LeafBursts;
 import io.github.superveryfastcar.dynamicleaves.client.model.LeafModels;
-import io.github.superveryfastcar.dynamicleaves.client.sprite.LeafPartsSource;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.api.distmarker.Dist;
@@ -39,13 +39,16 @@ public final class DynamicLeavesClient {
         modBus.addListener((ModConfigEvent.Loading event) -> onConfigChanged(event.getConfig()));
         modBus.addListener((ModConfigEvent.Reloading event) -> onConfigChanged(event.getConfig()));
 
-        // The leaf pictures, made from the leaf textures, and the leaf models that use them.
-        modBus.addListener(LeafPartsSource::register);
+        // The leaf models: they wrap the leaf models of Dynamic Trees.
         modBus.addListener(LeafModels::wrap);
 
         // The bare blocks: their block state files, and the color of the leaves that are drawn on them.
         modBus.addListener(BareBlockStates::addPack);
         modBus.addListener(DynamicLeavesClient::registerColors);
+
+        // Soft shadows: a leaf block that is drawn smaller does not darken the faces around it like a whole block.
+        LeafShade.setRule(LeafModels::drawnSmaller);
+        NeoForge.EVENT_BUS.addListener(LeafModels::checkShadePatch);
 
         // The leaf calendar of the world the player is in.
         NeoForge.EVENT_BUS.addListener(ClientLeafClock::onTick);

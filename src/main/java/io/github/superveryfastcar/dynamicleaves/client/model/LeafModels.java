@@ -6,15 +6,17 @@ import io.github.superveryfastcar.dynamicleaves.DynamicLeaves;
 import io.github.superveryfastcar.dynamicleaves.block.BareLeavesBlock;
 import io.github.superveryfastcar.dynamicleaves.block.Twins;
 import io.github.superveryfastcar.dynamicleaves.client.ClientLeafClock;
-import io.github.superveryfastcar.dynamicleaves.client.sprite.LeafPartsSource;
-import io.github.superveryfastcar.dynamicleaves.shape.LeafPicture;
+import io.github.superveryfastcar.dynamicleaves.season.LeafClock;
+import io.github.superveryfastcar.dynamicleaves.season.LeafStage;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafLook;
+import io.github.superveryfastcar.dynamicleaves.shape.LeafShade;
 import io.github.superveryfastcar.dynamicleaves.shape.Recipe;
+import io.github.superveryfastcar.dynamicleaves.shape.ShapeRules;
 import io.github.superveryfastcar.dynamicleaves.shape.ShapeSettings;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.LongAdder;
 import javax.annotation.Nullable;
@@ -22,21 +24,21 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.BlockModelShaper;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
-import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.client.resources.model.Material;
 import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
@@ -70,7 +72,6 @@ public final class LeafModels {
 
     private static final LongAdder BLOCKS = new LongAdder();
     private static final LongAdder FACES = new LongAdder();
-    private static final LongAdder SLANTED = new LongAdder();
     private static final LongAdder BARK = new LongAdder();
 
     /** The settings in use. */
@@ -117,6 +118,66 @@ public final class LeafModels {
         return current;
     }
 
+    /**
+     * Whether a leaf block of Dynamic Trees is drawn smaller than a whole
+     * block right now: as a box of leaves, or without leaves. The rule
+     * behind {@link LeafShade}; called from the threads that build the
+     * landscape, many times per block.
+     *
+     * <p>In summer (and without a leaf calendar) the answer is "no" at
+     * once. Otherwise the spot's stage is read the same way the models
+     * read it ({@link LeafLook#stage}), which remembers its answers per
+     * thread.</p>
+     *
+     * @param level the blocks as the part of the game that draws sees them
+     */
+    public static boolean drawnSmaller(BlockState state, BlockGetter level, BlockPos pos) {
+        LeafClock clock = ClientLeafClock.clock();
+        if (clock == null || clock.allFull()) {
+            return false;
+        }
+        // A chunk being built knows its blocks but not its biomes; those are read from the player's world.
+        LevelReader biomes = level instanceof LevelReader world ? world : ClientLeafClock.biomes();
+        LeafStage stage = LeafLook.forThread().stage(clock, biomes, state, pos.getX(), pos.getY(), pos.getZ());
+        if (stage == LeafStage.FULL) {
+            return false;
+        }
+        // A stage whose size is set to a whole block is drawn by the game's own model.
+        return stage.leafless() || ShapeRules.stageSize(current.settings(), stage) < ShapeRules.WHOLE_BLOCK;
+    }
+
+    /** How many ticks after the first smaller leaf was drawn the soft shadow patch is looked for: 10 seconds. */
+    private static final int SHADE_CHECK_TICKS = 200;
+
+    /** Ticks since the first smaller leaf was drawn, or -1 once the look is done. Only the game's main thread. */
+    private static int shadeCheckTicks;
+
+    /**
+     * Says in the log, once, if the patch that shades the faces of smaller
+     * leaves like a whole block's is not in place (the game's own drawing
+     * or Sodium's changed, see {@link LeafShade}). The patches are
+     * optional and cannot be looked for at start
+     * ({@code DynamicLeavesMixinPlugin}), so this looks while the game
+     * runs: the drawing code asks {@link LeafShade#shadedLikeWhole} within
+     * moments of drawing a smaller leaf, so ten seconds after the first one
+     * was drawn it has asked, or the patch is missing. Runs every tick
+     * until then, on the game's main thread.
+     *
+     * @param event the tick (unused)
+     */
+    public static void checkShadePatch(ClientTickEvent.Post event) {
+        if (shadeCheckTicks < 0 || !LeafShade.anySmallerDrawn()) {
+            return;
+        }
+        if (LeafShade.patchAsked()) {
+            shadeCheckTicks = -1;
+        } else if (++shadeCheckTicks >= SHADE_CHECK_TICKS) {
+            shadeCheckTicks = -1;
+            DynamicLeaves.LOGGER.warn("Dynamic Leaves could not patch how the faces of smaller leaves are shaded (the drawing code of the"
+                    + " game or of Sodium changed): smaller leaves are shaded darker than the whole leaf blocks next to them.");
+        }
+    }
+
     /** Has every chunk on screen built again, on the game's main thread. */
     private static void redraw() {
         Minecraft minecraft = Minecraft.getInstance();
@@ -143,7 +204,6 @@ public final class LeafModels {
      * named in the log.</p>
      */
     public static void wrap(ModelEvent.ModifyBakingResult event) {
-        Set<ResourceLocation> listed = LeafPartsSource.takeMade();
         // The game often shares one finished model between many block
         // states (all states of a leaf block, for one). Each is looked at
         // and wrapped once.
@@ -151,7 +211,6 @@ public final class LeafModels {
         List<LeafModel> wrapped = new ArrayList<>();
         TreeSet<String> done = new TreeSet<>();
         TreeSet<String> skipped = new TreeSet<>();
-        TreeSet<String> withoutCards = new TreeSet<>();
         TreeSet<String> withoutBark = new TreeSet<>();
         RandomSource random = RandomSource.create();
         for (Block block : BuiltInRegistries.BLOCK) {
@@ -174,12 +233,9 @@ public final class LeafModels {
                 Wrapped key = new Wrapped(model, bark);
                 BakedModel replacement = decided.get(key);
                 if (replacement == null) {
-                    LeafModel leafModel = wrapOne(event, model, state, random, listed, bark);
+                    LeafModel leafModel = wrapOne(model, state, random, bark);
                     if (leafModel != null) {
                         wrapped.add(leafModel);
-                        if (leafModel.sprites().card() == null) {
-                            withoutCards.add(name);
-                        }
                     }
                     replacement = leafModel != null ? leafModel : model;
                     decided.put(key, replacement);
@@ -212,12 +268,8 @@ public final class LeafModels {
             }
         }
         models = List.copyOf(wrapped);
-        DynamicLeaves.LOGGER.info("Dynamic Leaves: new leaf shapes for {} kinds of Dynamic Trees leaves: {}", done.size(), done);
+        DynamicLeaves.LOGGER.info("Dynamic Leaves: leaves that change with the seasons for {} kinds of Dynamic Trees leaves: {}", done.size(), done);
         DynamicLeaves.LOGGER.info("Dynamic Leaves: {} of {} bare blocks are drawn by the model of their leaves", bareKinds, Twins.bareBlocks().size());
-        if (!withoutCards.isEmpty()) {
-            DynamicLeaves.LOGGER.info("Dynamic Leaves: no leaf cards for {} (their texture is not listed in an atlas source of type "
-                    + "dynamicleaves:leaf_parts, or is not square)", withoutCards);
-        }
         if (!withoutBark.isEmpty()) {
             DynamicLeaves.LOGGER.info("Dynamic Leaves: no mini branches for {} (no bark found for their tree)", withoutBark);
         }
@@ -273,13 +325,14 @@ public final class LeafModels {
      * one face on each of the six sides, all with the same picture and
      * tint, and nothing else.
      *
-     * @param listed the leaf textures that pictures were made from
-     * @param bark   the bark of the tree these leaves grow on, or null
+     * <p>The leaf texture of the cube is the picture the smaller leaf
+     * spots and the buds are drawn with: the same leaves, only smaller.</p>
+     *
+     * @param bark the bark of the tree these leaves grow on, or null
      * @return the wrapper, or null if the model is drawn some other way
      */
     @Nullable
-    private static LeafModel wrapOne(ModelEvent.ModifyBakingResult event, BakedModel model, BlockState state,
-                                     RandomSource random, Set<ResourceLocation> listed, @Nullable TextureAtlasSprite bark) {
+    private static LeafModel wrapOne(BakedModel model, BlockState state, RandomSource random, @Nullable TextureAtlasSprite bark) {
         TextureAtlasSprite leaf = null;
         int tint = 0;
         try {
@@ -309,31 +362,7 @@ public final class LeafModels {
         if (leaf == null) {
             return null;
         }
-        ResourceLocation texture = leaf.contents().name();
-        // Only a texture that is listed in an atlas source has pictures made from it.
-        boolean made = listed.contains(texture);
-        TextureAtlasSprite[] leaves = new TextureAtlasSprite[LeafPicture.COUNT];
-        TextureAtlasSprite[] cards = new TextureAtlasSprite[LeafPicture.CARD_COUNT];
-        for (int number = 0; number < LeafPicture.COUNT; number++) {
-            LeafPicture which = LeafPicture.byNumber(number);
-            TextureAtlasSprite own = number == 0 || !made ? null : sprite(event, LeafPartsSource.leafName(texture, which));
-            // Without a picture of its own, a stage is drawn with the leaf texture itself.
-            leaves[number] = own != null ? own : leaf;
-            if (number < LeafPicture.CARD_COUNT) {
-                ResourceLocation cardName = LeafPartsSource.cardName(texture, which);
-                TextureAtlasSprite card = made && cardName != null ? sprite(event, cardName) : null;
-                cards[number] = card != null ? card : cards[0];
-            }
-        }
-        return new LeafModel(model, new LeafSprites(leaves, cards, bark), tint);
-    }
-
-    /** A picture from the block atlas, or null if the atlas has none of that name. */
-    @Nullable
-    @SuppressWarnings("deprecation")
-    private static TextureAtlasSprite sprite(ModelEvent.ModifyBakingResult event, ResourceLocation name) {
-        TextureAtlasSprite sprite = event.getTextureGetter().apply(new Material(TextureAtlas.LOCATION_BLOCKS, name));
-        return sprite.contents().name().equals(name) ? sprite : null;
+        return new LeafModel(model, new LeafSprites(leaf, bark), tint);
     }
 
     // ------------------------------------------------------------------
@@ -371,8 +400,8 @@ public final class LeafModels {
      * The recipe the leaf model draws the block at a position by right
      * now: with the settings in use and at this moment of the leaf
      * calendar. {@link Recipe#NONE} if the block's model is not one of
-     * ours, or if the block is drawn by the model it had before (plain
-     * shape, in full leaf). See {@link Recipe}.
+     * ours, or if the block is drawn by the model it had before (in full
+     * leaf). See {@link Recipe}.
      */
     public static int recipeAt(BlockAndTintGetter level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
@@ -406,17 +435,15 @@ public final class LeafModels {
     /**
      * Counts one answer of a leaf model. Only called when {@link #COUNTING} is on.
      *
-     * @param block   whether this answer is the one that stands for the block
-     * @param faces   how many faces were handed out
-     * @param slanted how many of them stand at a slant
-     * @param bark    how many of them belong to a mini branch
+     * @param block whether this answer is the one that stands for the block
+     * @param faces how many faces were handed out
+     * @param bark  how many of them belong to a mini branch
      */
-    static void count(boolean block, int faces, int slanted, int bark) {
+    static void count(boolean block, int faces, int bark) {
         if (block) {
             BLOCKS.increment();
         }
         FACES.add(faces);
-        SLANTED.add(slanted);
         BARK.add(bark);
     }
 
@@ -424,17 +451,15 @@ public final class LeafModels {
     public static void resetCounters() {
         BLOCKS.reset();
         FACES.reset();
-        SLANTED.reset();
         BARK.reset();
     }
 
     /**
      * The counters since the last reset: leaf blocks handed to the chunk
-     * builder, their faces, how many of those stand at a slant, and how
-     * many belong to mini branches. All zero unless the game runs as the
-     * developer's self test.
+     * builder, their faces, and how many of those belong to mini branches.
+     * All zero unless the game runs as the developer's self test.
      */
     public static long[] counters() {
-        return new long[] {BLOCKS.sum(), FACES.sum(), SLANTED.sum(), BARK.sum()};
+        return new long[] {BLOCKS.sum(), FACES.sum(), BARK.sum()};
     }
 }

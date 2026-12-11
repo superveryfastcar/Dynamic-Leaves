@@ -36,13 +36,12 @@ import net.minecraft.resources.ResourceLocation;
  *                    value to the next: neighboring trees differ a little,
  *                    trees a patch apart differ freely
  * @param stepsPerDay how many times a day the leaves move on
- * @param spotShare   which share of a tree's time one single leaf spot
- *                    takes to go from full to bare (or back). Small: the
- *                    crown changes spot by spot. 1: all spots of a tree
- *                    change together.
- * @param depthWeight how strictly the spots of a tree go in order of their
- *                    place in the crown (in autumn the far edge first, in
- *                    spring the twigs first): 1 strictly, 0 at random
+ * @param innerShare  which share of a tree's time its innermost leaf
+ *                    spots take for their change, those right at the
+ *                    twigs ({@link #deepest}). They are most of a crown,
+ *                    so they get more time than one of the thin shells
+ *                    further out, which share the rest equally. See
+ *                    {@link LeafClock} for the order.
  * @param deepest     the supply number Dynamic Trees gives a leaf block
  *                    right at its twig. Leaf blocks with this number or
  *                    more count as right at the twig, those with 1 as the
@@ -51,7 +50,7 @@ import net.minecraft.resources.ResourceLocation;
  *                    schedule. Every other leaf block stays green.
  */
 public record SeasonSettings(boolean enabled, double fallDays, double returnDays, double treeDays, double budDays,
-                             double shiftDays, int shiftPatch, int stepsPerDay, double spotShare, double depthWeight,
+                             double shiftDays, int shiftPatch, int stepsPerDay, double innerShare,
                              int deepest, Map<ResourceLocation, LeafSchedule> kinds) {
 
     /** The shortest and the longest a span of days may be set to. */
@@ -69,8 +68,10 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
     public static final int MIN_STEPS = 1;
     public static final int MAX_STEPS = 48;
 
-    /** The smallest {@link #spotShare}. */
-    public static final double MIN_SPOT_SHARE = 0.05;
+    /** The range of {@link #innerShare}, and its default. */
+    public static final double MIN_INNER_SHARE = 0.1;
+    public static final double MAX_INNER_SHARE = 0.9;
+    public static final double DEFAULT_INNER_SHARE = 0.5;
 
     /** The range of {@link #deepest}. */
     public static final int MIN_DEEPEST = 2;
@@ -89,7 +90,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
      * on 4 times a day.
      */
     public static final SeasonSettings DEFAULT = new SeasonSettings(
-            true, 7.0, 7.0, 4.0, 1.0, 1.0, 16, 4, 0.4, 0.6, 4, DEFAULT_KINDS);
+            true, 7.0, 7.0, 4.0, 1.0, 1.0, 16, 4, DEFAULT_INNER_SHARE, 4, DEFAULT_KINDS);
 
     /** Forces every value into its allowed range. */
     public SeasonSettings {
@@ -100,8 +101,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
         shiftDays = clamp(shiftDays, 0.0, MAX_EXTRA_DAYS, 1.0);
         shiftPatch = Math.max(MIN_PATCH, Math.min(MAX_PATCH, shiftPatch));
         stepsPerDay = Math.max(MIN_STEPS, Math.min(MAX_STEPS, stepsPerDay));
-        spotShare = clamp(spotShare, MIN_SPOT_SHARE, 1.0, 0.4);
-        depthWeight = clamp(depthWeight, 0.0, 1.0, 0.6);
+        innerShare = clamp(innerShare, MIN_INNER_SHARE, MAX_INNER_SHARE, DEFAULT_INNER_SHARE);
         deepest = Math.max(MIN_DEEPEST, Math.min(MAX_DEEPEST, deepest));
         // A copy that cannot be changed, in the order of the block ids, so
         // that two settings with the same kinds are equal and are written
@@ -112,25 +112,25 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
     /** The same settings with shedding switched on or off. */
     public SeasonSettings withEnabled(boolean value) {
         return new SeasonSettings(value, fallDays, returnDays, treeDays, budDays, shiftDays, shiftPatch, stepsPerDay,
-                spotShare, depthWeight, deepest, kinds);
+                innerShare, deepest, kinds);
     }
 
     /** The same settings with other kinds of leaves that shed. */
     public SeasonSettings withKinds(Map<ResourceLocation, LeafSchedule> value) {
         return new SeasonSettings(enabled, fallDays, returnDays, treeDays, budDays, shiftDays, shiftPatch, stepsPerDay,
-                spotShare, depthWeight, deepest, value);
+                innerShare, deepest, value);
     }
 
     /** The same settings with another number of steps a day. */
     public SeasonSettings withStepsPerDay(int value) {
         return new SeasonSettings(enabled, fallDays, returnDays, treeDays, budDays, shiftDays, shiftPatch, value,
-                spotShare, depthWeight, deepest, kinds);
+                innerShare, deepest, kinds);
     }
 
     /** The same settings with other spans for the fall and the return of the leaves, and for one tree. */
     public SeasonSettings withDays(double fall, double back, double tree) {
         return new SeasonSettings(enabled, fall, back, tree, budDays, shiftDays, shiftPatch, stepsPerDay,
-                spotShare, depthWeight, deepest, kinds);
+                innerShare, deepest, kinds);
     }
 
     // ------------------------------------------------------------------
@@ -241,8 +241,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
                 buffer.writeDouble(s.shiftDays);
                 ByteBufCodecs.VAR_INT.encode(buffer, s.shiftPatch);
                 ByteBufCodecs.VAR_INT.encode(buffer, s.stepsPerDay);
-                buffer.writeDouble(s.spotShare);
-                buffer.writeDouble(s.depthWeight);
+                buffer.writeDouble(s.innerShare);
                 ByteBufCodecs.VAR_INT.encode(buffer, s.deepest);
                 ByteBufCodecs.VAR_INT.encode(buffer, s.kinds.size());
                 for (Map.Entry<ResourceLocation, LeafSchedule> kind : s.kinds.entrySet()) {
@@ -259,8 +258,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
                 double shiftDays = buffer.readDouble();
                 int shiftPatch = ByteBufCodecs.VAR_INT.decode(buffer);
                 int stepsPerDay = ByteBufCodecs.VAR_INT.decode(buffer);
-                double spotShare = buffer.readDouble();
-                double depthWeight = buffer.readDouble();
+                double innerShare = buffer.readDouble();
                 int deepest = ByteBufCodecs.VAR_INT.decode(buffer);
                 int count = ByteBufCodecs.VAR_INT.decode(buffer);
                 if (count < 0 || count > MAX_KINDS) {
@@ -273,7 +271,7 @@ public record SeasonSettings(boolean enabled, double fallDays, double returnDays
                 }
                 // The record forces every number into its allowed range.
                 return new SeasonSettings(enabled, fallDays, returnDays, treeDays, budDays, shiftDays, shiftPatch,
-                        stepsPerDay, spotShare, depthWeight, deepest, kinds);
+                        stepsPerDay, innerShare, deepest, kinds);
             });
 
     private static Map<ResourceLocation, LeafSchedule> defaultKinds() {
