@@ -10,7 +10,6 @@ import java.util.Arrays;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
@@ -87,12 +86,6 @@ public final class LeafLook implements Surround.LeafCover {
 
     /** For looking at the neighbors. */
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-
-    /** For looking at one neighbor and at the blocks around it ({@link #wholeNeighbors}). */
-    private final BlockPos.MutableBlockPos neighbor = new BlockPos.MutableBlockPos();
-    private final BlockPos.MutableBlockPos beyond = new BlockPos.MutableBlockPos();
-
-    private static final Direction[] DIRECTIONS = Direction.values();
 
     /**
      * The memory of moments: which 4-block cube each slot is about,
@@ -217,8 +210,8 @@ public final class LeafLook implements Surround.LeafCover {
      * @param pos      the leaf block's position
      * @param state    the leaf block
      * @return the recipe ({@link Recipe}), or {@link Recipe#NONE} for a
-     *         block that is drawn by the model it had before: one in full
-     *         leaf while the shape is {@link LeafShape#PLAIN}
+     *         block that is drawn by the model it had before: every one
+     *         in full leaf
      */
     public int recipe(ShapeSettings settings, @Nullable LeafClock clock, @Nullable LevelReader biomes,
                       BlockGetter blocks, BlockPos pos, BlockState state) {
@@ -238,49 +231,17 @@ public final class LeafLook implements Surround.LeafCover {
                 stage = stageOf(state, x, y, z);
             }
         }
-        boolean plain = settings.shape() == LeafShape.PLAIN;
-        if (plain && stage == LeafStage.FULL) {
+        // A leaf block in full leaf is the game's own business: it is drawn
+        // by the model it had before, as the block it is. That is nearly
+        // every leaf block for most of the year.
+        if (stage == LeafStage.FULL) {
             end();
             return Recipe.NONE;
         }
-        // Outside the times when leaves fall or come back, every leaf block is in full leaf.
-        int surround = Surround.read(blocks, pos, state, cursor, seasonal ? this : null);
+        int surround = Surround.read(blocks, pos, state, cursor, this);
         end();
-        // A spot drawn smaller than a block draws the faces of the whole leaf blocks it leans on.
-        int whole = 0;
-        if (!plain && ShapeRules.size(settings, surround, stage) < ShapeRules.WHOLE_BLOCK && !stage.leafless()) {
-            whole = wholeNeighbors(settings, blocks, pos, Surround.fullLeafSides(surround));
-        }
         boolean twigSpot = ShapeRules.twigSpot(settings, surround, Surround.depth(state));
-        return ShapeRules.recipe(settings, surround, ShapeRules.variant(x, y, z), stage, twigSpot, whole);
-    }
-
-    /**
-     * Which of the neighbors in full leaf are drawn as whole blocks: all
-     * but the small tips of the crown ({@link ShapeRules#grownSize}). Only
-     * asked for a leaf spot that is itself drawn smaller than a block, and
-     * only about its neighbors in full leaf, so it costs a handful of
-     * looks at blocks for a few leaf spots of a crown and nothing for the
-     * rest.
-     *
-     * @param sides the sides on which a leaf block in full leaf stands,
-     *              one bit per direction
-     * @return those of them whose leaf block is drawn whole
-     */
-    private int wholeNeighbors(ShapeSettings settings, BlockGetter blocks, BlockPos pos, int sides) {
-        int whole = 0;
-        for (Direction direction : DIRECTIONS) {
-            int bit = 1 << direction.ordinal();
-            if ((sides & bit) == 0) {
-                continue;
-            }
-            neighbor.setWithOffset(pos, direction);
-            int hold = Surround.hold(blocks, neighbor, blocks.getBlockState(neighbor), beyond);
-            if (ShapeRules.grownSize(settings, hold) >= ShapeRules.WHOLE_BLOCK) {
-                whole |= bit;
-            }
-        }
-        return whole;
+        return ShapeRules.recipe(settings, surround, ShapeRules.variant(x, y, z), stage, twigSpot);
     }
 
     /**

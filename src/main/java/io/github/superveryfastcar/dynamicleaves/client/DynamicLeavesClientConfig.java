@@ -155,19 +155,21 @@ public final class DynamicLeavesClientConfig {
                                "or more gets a small branch even if it touches no wood. It grows out of the leaf block it",
                                "hangs on to, and is thinner than one that grows out of wood.")
                 .defineInRange("twigDepth", standard.twigDepth(), ShapeSettings.MIN_DEPTH, ShapeSettings.MAX_DEPTH);
-        FIRST_SIZE = b.comment("Spring: the size of the small clump of first leaves on a leaf block, in pixels.")
-                .defineInRange("firstSize", standard.firstSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
+        FIRST_SIZE = b.comment("Spring: the size of the first leaves on a leaf block, in pixels (a block is 16).",
+                               "Leaves are never smaller than half a block; only buds are.")
+                .defineInRange("firstSize", standard.firstSize(), ShapeSettings.MIN_LEAVES, ShapeSettings.MAX_CLUMP);
         HALF_SIZE = b.comment("Spring: the size of the clump of half-grown leaves, in pixels. Not below",
                              "\"First leaves: clump size\" (firstSize).")
-                .defineInRange("halfSize", standard.halfSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
+                .defineInRange("halfSize", standard.halfSize(), ShapeSettings.MIN_LEAVES, ShapeSettings.MAX_CLUMP);
         BUD_SIZE = b.comment("Spring: the size of the bud at the end of a small branch in the days before the first leaves,",
                              "in pixels. 0: no buds. (1 and 2 are read as 3: a bud as thin as its twig could not be seen.)")
                 .defineInRange("budSize", standard.budSize(), 0, ShapeSettings.MAX_BUD);
         FALL_SIZE = b.comment("Autumn: the size of the clump a leaf block shrinks to when most of its leaves are gone, in pixels.",
                               "Not below \"Last leaves: clump size\" (lastSize).")
-                .defineInRange("fallSize", standard.fallSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
-        LAST_SIZE = b.comment("Autumn: the size of the small clump of last leaves before a leaf block is bare, in pixels.")
-                .defineInRange("lastSize", standard.lastSize(), ShapeSettings.MIN_CLUMP, ShapeSettings.MAX_CLUMP);
+                .defineInRange("fallSize", standard.fallSize(), ShapeSettings.MIN_LEAVES, ShapeSettings.MAX_CLUMP);
+        LAST_SIZE = b.comment("Autumn: the size of the last leaves before a leaf block is bare, in pixels (a block is 16).",
+                              "Leaves are never smaller than half a block; only buds are.")
+                .defineInRange("lastSize", standard.lastSize(), ShapeSettings.MIN_LEAVES, ShapeSettings.MAX_CLUMP);
         b.pop();
 
         FallSettings fall = FallSettings.DEFAULT;

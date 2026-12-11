@@ -37,31 +37,6 @@ final class QuadMaker {
     /** How far apart, across and down the bark picture, the strips of the thinner twigs lie. */
     private static final int BARK_STEP = 4;
 
-    // LOOK TEST KNOBS (2026-12-10, not for a release): read once from the environment so that
-    // one build can take pictures of several ways to light and lay the leaf pictures.
-    /** Whether the outer faces of whole blocks are turned per block (the old way) or all lie the same way. */
-    static final boolean DEV_TURN = !"0".equals(System.getenv("DL_TURN"));
-    /** How bright the pieces inside a leaf block are drawn, 0 to 1, or below 0 for the game's own soft shadows. */
-    static final float DEV_INNER = knob("DL_INNER", -1.0F);
-    /** How bright a floor is drawn: the face of a whole block under a leaf box. */
-    static final float DEV_FLOOR = knob("DL_FLOOR", 1.0F);
-    /** Whether a leaf box gets planes through its middle, like a whole block. */
-    static final boolean DEV_BOX_PLANES = "1".equals(System.getenv("DL_BOXPLANES"));
-
-    /** Whether whole blocks carry their slanted leaf cards. */
-    static final boolean DEV_CARDS = !"0".equals(System.getenv("DL_CARDS"));
-
-    /** Whether the planes inside a leaf block show the filled picture, which nothing can be seen through. */
-    static final boolean DEV_BACK = "1".equals(System.getenv("DL_BACK"));
-
-    /** Whether a leaf box's faces on its joined sides take the game's soft shadows, like a whole leaf block's. */
-    static final boolean DEV_BOX_AO = "1".equals(System.getenv("DL_BOXAO"));
-
-    private static float knob(String name, float standard) {
-        String value = System.getenv(name);
-        return value == null || value.isEmpty() ? standard : Float.parseFloat(value);
-    }
-
     private QuadMaker() {
     }
 
@@ -83,9 +58,6 @@ final class QuadMaker {
             case WEST -> new Vector3f[] {at(0, 0, 0), at(0, 0, 16), at(0, 16, 16), at(0, 16, 0)};
             case EAST -> new Vector3f[] {at(16, 0, 16), at(16, 0, 0), at(16, 16, 0), at(16, 16, 16)};
         };
-        if (!DEV_TURN) {
-            turn = 0;
-        }
         float[] u = new float[4];
         float[] v = new float[4];
         for (int i = 0; i < 4; i++) {
@@ -121,11 +93,9 @@ final class QuadMaker {
             backU[i] = PICTURE_U[3 - i + turn & 3];
             backV[i] = PICTURE_V[3 - i + turn & 3];
         }
-        boolean own = DEV_INNER >= 0.0F;
-        float bright = own ? DEV_INNER : 1.0F;
         return new BakedQuad[] {
-                quad(sprite, corners, u, v, tint, true, !own, bright),
-                quad(sprite, new Vector3f[] {corners[3], corners[2], corners[1], corners[0]}, backU, backV, tint, true, !own, bright)};
+                quad(sprite, corners, u, v, tint, true, true),
+                quad(sprite, new Vector3f[] {corners[3], corners[2], corners[1], corners[0]}, backU, backV, tint, true, true)};
     }
 
     /**
@@ -293,7 +263,7 @@ final class QuadMaker {
      * @param tint   the tint number of the leaf block's own faces
      * @return six faces, in the order of {@link Direction#ordinal()}
      */
-    static BakedQuad[] leafBox(TextureAtlasSprite sprite, TextureAtlasSprite inside, int size, int free, int tint) {
+    static BakedQuad[] leafBox(TextureAtlasSprite sprite, int size, int free, int tint) {
         float[] lo = new float[3];
         float[] hi = new float[3];
         for (Direction.Axis axis : Direction.Axis.values()) {
@@ -315,31 +285,15 @@ final class QuadMaker {
                 hi[index] = lo[index] + size;
             }
         }
-        java.util.List<BakedQuad> faces = new java.util.ArrayList<>(12);
+        BakedQuad[] faces = new BakedQuad[6];
         for (Direction side : DIRECTIONS) {
-            // A face on a joined side lies in the side of the block and looks at the neighbor: with the look test
-            // knob DL_BOXAO it takes the game's soft shadows there, exactly like that face of a whole leaf block.
+            // On a joined side the face lies in the side of the block and looks at the neighbor, like that face of
+            // a whole leaf block. So it takes the game's soft shadows there, as a whole block's face does: seen
+            // through the gaps of the faces in front of it, it is the same dark as the inside of any crown.
             boolean joined = (free & 1 << side.ordinal()) == 0;
-            faces.add(inPlace(sprite, side, lo, hi, tint, 1.0F, DEV_BOX_AO && joined));
+            faces[side.ordinal()] = inPlace(sprite, side, lo, hi, tint, joined);
         }
-        if (DEV_BOX_PLANES) {
-            // Like a whole block: a plane through the middle of the box across every axis on which it is thick enough.
-            float inner = DEV_INNER >= 0.0F ? DEV_INNER : 1.0F;
-            for (Direction.Axis axis : Direction.Axis.values()) {
-                int index = axis.ordinal();
-                if (hi[index] - lo[index] < 8.0F) {
-                    continue;
-                }
-                float middle = (float) Math.floor((lo[index] + hi[index]) / 2.0F);
-                float[] upTo = hi.clone();
-                upTo[index] = middle;
-                float[] from = lo.clone();
-                from[index] = middle;
-                faces.add(inPlace(inside, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE), lo, upTo, tint, inner));
-                faces.add(inPlace(inside, Direction.fromAxisAndDirection(axis, Direction.AxisDirection.NEGATIVE), from, hi, tint, inner));
-            }
-        }
-        return faces.toArray(new BakedQuad[0]);
+        return faces;
     }
 
     /**
@@ -359,29 +313,29 @@ final class QuadMaker {
         float plane = side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 16.0F : 0.0F;
         lo[axis] = plane;
         hi[axis] = plane;
-        return inPlace(sprite, side.getOpposite(), lo, hi, tint, DEV_FLOOR);
+        return inPlace(sprite, side.getOpposite(), lo, hi, tint, false);
     }
 
     /**
      * One face of a box of leaves that shows the part of the leaf picture
      * a whole block would show at the same place.
      *
-     * <p>The face takes no soft shadows. The game works those out for a
-     * face inside a block from the block itself, and a leaf block counts
-     * as a full block there: every face of a small leaf spot would come
-     * out much darker than the whole leaf blocks around it. Without them
-     * it is as bright as a whole block's face in the open.</p>
+     * <p>A face that is drawn back into its block must take no soft
+     * shadows. The game works those out for a face inside a block from
+     * the block itself, and a leaf block counts as a full block there:
+     * the face would come out much darker than the whole leaf blocks
+     * around it. Without them it is as bright as a whole block's face in
+     * the open, and it is still darkened by the direction it faces, like
+     * every face in the game. A face that lies in the side of its block
+     * can take soft shadows as any whole block's face does.</p>
      *
-     * @param side which face of the box
-     * @param lo   where the box starts along x, y and z, in pixels
-     * @param hi   where it ends
+     * @param side      which face of the box
+     * @param lo        where the box starts along x, y and z, in pixels
+     * @param hi        where it ends
+     * @param occlusion whether the face takes soft shadows from its
+     *                  neighbors; only for a face in the side of the block
      */
-    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint, float bright) {
-        return inPlace(sprite, side, lo, hi, tint, bright, false);
-    }
-
-    /** As above; {@code occlusion} says whether the face takes the game's soft shadows. */
-    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint, float bright,
+    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint,
                                      boolean occlusion) {
         float[][] points = corners(side, lo, hi);
         Vector3f[] corners = new Vector3f[4];
@@ -420,7 +374,7 @@ final class QuadMaker {
                 }
             }
         }
-        return quad(sprite, corners, u, v, tint, true, occlusion, bright);
+        return quad(sprite, corners, u, v, tint, true, occlusion);
     }
 
     /**
@@ -569,36 +523,16 @@ final class QuadMaker {
      */
     private static BakedQuad quad(TextureAtlasSprite sprite, Vector3f[] corners, float[] u, float[] v,
                                   int tint, boolean shade, boolean occlusion) {
-        return quad(sprite, corners, u, v, tint, shade, occlusion, 1.0F);
-    }
-
-    /** One face, drawn at a share of its brightness (look test, see the knobs at the top). */
-    private static BakedQuad quad(TextureAtlasSprite sprite, Vector3f[] corners, float[] u, float[] v,
-                                  int tint, boolean shade, boolean occlusion, float bright) {
         Vector3f normal = new Vector3f(corners[1]).sub(corners[0]).cross(new Vector3f(corners[2]).sub(corners[0])).normalize();
-        Direction facing = Direction.getNearest(normal.x, normal.y, normal.z);
-        if (!occlusion && shade) {
-            // The darkening by direction goes into the face's own color, with the game's numbers, and the game is
-            // told to add none: the same picture as the game's own darkening (checked 2026-12-11, pixel for pixel),
-            // but it does not depend on how a drawing mod treats faces without soft shadows.
-            bright *= switch (facing) {
-                case DOWN -> 0.5F;
-                case UP -> 1.0F;
-                case NORTH, SOUTH -> 0.8F;
-                case WEST, EAST -> 0.6F;
-            };
-            shade = false;
-        }
-        int level = Math.round(255.0F * Math.max(0.0F, Math.min(1.0F, bright)));
         QuadBakingVertexConsumer baker = new QuadBakingVertexConsumer();
         baker.setSprite(sprite);
         baker.setTintIndex(tint);
         baker.setShade(shade);
         baker.setHasAmbientOcclusion(occlusion);
-        baker.setDirection(facing);
+        baker.setDirection(Direction.getNearest(normal.x, normal.y, normal.z));
         for (int i = 0; i < 4; i++) {
             baker.addVertex(corners[i].x, corners[i].y, corners[i].z)
-                    .setColor(level, level, level, 255)
+                    .setColor(255, 255, 255, 255)
                     .setUv(sprite.getU(u[i] / 16.0F), sprite.getV(v[i] / 16.0F))
                     .setUv2(0, 0)
                     .setNormal(normal.x, normal.y, normal.z);

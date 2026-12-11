@@ -242,7 +242,7 @@ public final class LeafCalendarGameTests {
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void spotsGoInOrder(GameTestHelper helper) {
         // No delay by place, so that all made-up spots belong to "one tree".
-        SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.4, 0.6, 4, Map.of());
+        SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 4, Map.of());
         long fallStart = stepOn(settings, YEAR, Season.WINTER, 0) - 28;
         LeafSchedule schedule = new LeafSchedule(0);
         // When, on average, the spots of each depth have lost all leaves, and when they are in full leaf again.
@@ -274,7 +274,7 @@ public final class LeafCalendarGameTests {
             check(fullAt[depth] > fullAt[depth + 1] + 0.5, "in spring the spots at the twigs are in leaf first. " + what);
         }
         // With the order strictly by depth and no delay by place, spots of one depth change together.
-        SeasonSettings strict = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 1.0, 4, Map.of());
+        SeasonSettings strict = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 4, Map.of());
         for (long step = 0; step < stepsPerYear(strict, YEAR); step++) {
             LeafClock clock = LeafClock.of(strict, YEAR, step);
             LeafStage[] byDepth = new LeafStage[5];
@@ -334,7 +334,7 @@ public final class LeafCalendarGameTests {
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void treesStartApart(GameTestHelper helper) {
         // Strictly by depth and all of a tree at once, so that the only thing that differs between places is the delay.
-        SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 1, 16, 4, 1.0, 1.0, 4, Map.of());
+        SeasonSettings settings = new SeasonSettings(true, 7, 7, 4, 1, 1, 16, 4, 0.5, 4, Map.of());
         long fallStart = stepOn(settings, YEAR, Season.WINTER, 0) - 28;
         int earliest = Integer.MAX_VALUE;
         int latest = 0;
@@ -356,7 +356,7 @@ public final class LeafCalendarGameTests {
         check(latest - earliest <= settings.stepsPerDay() + 1, "but no more than the allowed day apart: " + earliest + " to " + latest);
         check(nextDoorApart <= 1, "columns next to each other start together: " + nextDoorApart);
         // Without a delay all start in the same step.
-        SeasonSettings together = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 1.0, 1.0, 4, Map.of());
+        SeasonSettings together = new SeasonSettings(true, 7, 7, 4, 1, 0, 16, 4, 0.5, 4, Map.of());
         int first = firstFallStep(together, fallStart, 0, 0);
         for (int number = 0; number < 200; number++) {
             Spot spot = Spot.number(number);
@@ -387,7 +387,7 @@ public final class LeafCalendarGameTests {
                 standard.withDays(3, 3, 20),
                 standard.withStepsPerDay(1),
                 standard.withStepsPerDay(48),
-                new SeasonSettings(true, 2, 2, 1, 30, 30, 1, 3, 0.05, 0.0, 7, Map.of())};
+                new SeasonSettings(true, 2, 2, 1, 30, 30, 1, 3, 0.5, 7, Map.of())};
         CalendarRules[] years = {YEAR, new CalendarRules(1, 1, 1, 1, true), new CalendarRules(2, 5, 3, 9, false), new CalendarRules(30, 2, 30, 1, true)};
         LeafSchedule late = new LeafSchedule(LeafSchedule.MAX_START_DAY);
         for (SeasonSettings settings : rulesOfLeaves) {
@@ -434,12 +434,12 @@ public final class LeafCalendarGameTests {
     /** Numbers outside their range are pulled back into it, and the list of kinds is read from and written to lines of text. */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void rulesStayInRange(GameTestHelper helper) {
-        SeasonSettings wild = new SeasonSettings(true, -4, 9999, Double.NaN, -1, 99, 0, 500, 7.0, -2.0, 99, null);
+        SeasonSettings wild = new SeasonSettings(true, -4, 9999, Double.NaN, -1, 99, 0, 500, 7.0, 99, null);
         check(wild.fallDays() == SeasonSettings.MIN_DAYS && wild.returnDays() == SeasonSettings.MAX_DAYS, "the windows in range");
         check(wild.treeDays() == 4.0, "a number that is none becomes the mod's own: " + wild.treeDays());
         check(wild.budDays() == 0.0 && wild.shiftDays() == SeasonSettings.MAX_EXTRA_DAYS, "buds and delay in range");
         check(wild.shiftPatch() == SeasonSettings.MIN_PATCH && wild.stepsPerDay() == SeasonSettings.MAX_STEPS, "patch and steps in range");
-        check(wild.spotShare() == 1.0 && wild.depthWeight() == 0.0 && wild.deepest() == SeasonSettings.MAX_DEEPEST, "shares and depth in range");
+        check(wild.innerShare() == SeasonSettings.MAX_INNER_SHARE && wild.deepest() == SeasonSettings.MAX_DEEPEST, "share and depth in range");
         check(wild.kinds().isEmpty(), "no kinds is an empty list");
         check(new LeafSchedule(-3).startDay() == 0.0 && new LeafSchedule(Double.NaN).startDay() == 0.0, "a schedule out of range is pulled back");
         check(new LeafSchedule(1e9).startDay() == LeafSchedule.MAX_START_DAY, "a kind starts at most " + LeafSchedule.MAX_START_DAY + " days in");
@@ -495,7 +495,7 @@ public final class LeafCalendarGameTests {
     /** The rules arrive at a player's game exactly as the server has them. */
     @GameTest(template = "empty", batch = "dynamicleaves_calendar")
     public static void rulesTravelUnchanged(GameTestHelper helper) {
-        SeasonSettings odd = new SeasonSettings(false, 3.5, 11.25, 2.75, 0.5, 0.125, 77, 9, 0.33, 0.91, 6,
+        SeasonSettings odd = new SeasonSettings(false, 3.5, 11.25, 2.75, 0.5, 0.125, 77, 9, 0.5, 6,
                 Map.of(ResourceLocation.parse("some_mod:maple_leaves"), new LeafSchedule(2.5),
                         ResourceLocation.parse("dynamictrees:oak_leaves"), new LeafSchedule(0)));
         for (SeasonSettings settings : new SeasonSettings[] {SeasonSettings.DEFAULT, odd, SeasonSettings.DEFAULT.withKinds(Map.of())}) {

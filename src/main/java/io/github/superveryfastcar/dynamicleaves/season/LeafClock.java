@@ -35,15 +35,31 @@ import net.minecraft.world.level.block.Blocks;
  *       depends on where it stands ({@link SeasonSettings#shiftDays}, from
  *       a smooth pattern over the map). A stretch that would run past the
  *       window is cut short, so every tree is done when the window ends.</li>
- *   <li><b>The spot.</b> Inside the tree's stretch each leaf spot has its
- *       turn, by how deep it sits in the crown and a little scatter
- *       ({@link SeasonSettings#depthWeight}), and takes a share of the
- *       stretch for its own change ({@link SeasonSettings#spotShare}). In
- *       autumn it goes FULL, THIN, THINNER, LAST, BARE, the far edge of the
- *       crown first. In spring the tree first shows buds on all its spots
- *       ({@link SeasonSettings#budDays}); then each spot goes BUDS, FIRST,
- *       HALF, FULL, those at the twigs first.</li>
+ *   <li><b>The spot.</b> Inside the tree's stretch the leaf spots change
+ *       shell by shell: all spots with the same supply number of Dynamic
+ *       Trees together, and one shell only once the one before it is
+ *       done ({@link #spot}). In autumn a spot goes FULL, THIN, THINNER,
+ *       LAST, BARE, the far edge of the crown first. In spring the tree
+ *       first shows buds on all its spots ({@link SeasonSettings#budDays});
+ *       then each spot goes BUDS, FIRST, HALF, FULL, those at the twigs
+ *       first.</li>
  * </ul>
+ *
+ * <h2>Strictly outward</h2>
+ * coolcritter22's rule (2026-12-10): of two leaf spots that touch, the
+ * one further out never has more leaves than the one further in. So the
+ * order of the spots is their supply number and nothing else, with no
+ * scatter from spot to spot, and the shells do not overlap in time: when
+ * a shell begins to change, every shell before it has finished.
+ *
+ * <p>The shells do not get the same time. The supply number stops at
+ * {@link SeasonSettings#deepest}, so the innermost shell is everything
+ * from there to the twigs, which is most of a crown, while the shells
+ * further out are one block thin. With equal time the edge of the crown
+ * would change for most of a tree's days and then nearly all of it within
+ * one. The innermost shell therefore takes a share of its own
+ * ({@link SeasonSettings#innerShare}, half by default), and the others
+ * share the rest equally.</p>
  *
  * <h2>Time</h2>
  * The leaves move on in steps, a few per day
@@ -67,9 +83,8 @@ public final class LeafClock {
     /** The scale of shares inside the rule: 1024 stands for "all of it". */
     private static final int WHOLE = 1024;
 
-    /** Keeps the delay per place and the scatter per spot apart from other fixed numbers made from a position. */
+    /** Keeps the delay per place apart from other fixed numbers made from a position. */
     private static final long SHIFT_SALT = 0x4C65_6166_5368_6966L;
-    private static final long SPOT_SALT = 0x4C65_6166_5370_6F74L;
 
     private final LeafYears years;
     private final SeasonSettings settings;
@@ -96,9 +111,8 @@ public final class LeafClock {
     private final long budSpan;
     private final long shiftSpan;
 
-    /** {@link SeasonSettings#spotShare} and {@link SeasonSettings#depthWeight} on the scale of {@link #WHOLE}. */
-    private final int spotShare;
-    private final int depthWeight;
+    /** {@link SeasonSettings#innerShare} on the scale of {@link #WHOLE}. */
+    private final int innerShare;
 
     /** The leaf blocks that shed, their bare blocks, and the schedule of each, side by side. Few, so a plain search is fastest. */
     private final Block[] kindBlocks;
@@ -114,8 +128,7 @@ public final class LeafClock {
         this.treeSpan = units(settings.treeDays());
         this.budSpan = units(settings.budDays());
         this.shiftSpan = units(settings.shiftDays());
-        this.spotShare = Math.max(1, (int) Math.round(settings.spotShare() * WHOLE));
-        this.depthWeight = (int) Math.round(settings.depthWeight() * WHOLE);
+        this.innerShare = (int) Math.round(settings.innerShare() * WHOLE);
 
         // Where the step lies, counted from the first day of spring.
         long yearSteps = (long) rules.yearLength() * stepsPerDay;
@@ -371,7 +384,7 @@ public final class LeafClock {
                 }
                 int tree = (int) Math.min(WHOLE, since * WHOLE / span);
                 // The far edge of the crown goes first, the last leaves hang on at the twigs.
-                int spot = spot(tree, order(false, depth, x, y, z));
+                int spot = spot(tree, false, depth);
                 if (spot <= 0) {
                     return LeafStage.FULL;
                 }
@@ -398,7 +411,7 @@ public final class LeafClock {
                     return LeafStage.BUDS;
                 }
                 int tree = (int) Math.min(WHOLE, (since - buds) * WHOLE / (span - buds));
-                int spot = spot(tree, order(true, depth, x, y, z));
+                int spot = spot(tree, true, depth);
                 if (spot <= 0) {
                     return LeafStage.BUDS;
                 }
@@ -449,38 +462,40 @@ public final class LeafClock {
     }
 
     /**
-     * A spot's turn inside its tree's stretch: 0 for the first spots, just
-     * under {@link #WHOLE} for the last.
+     * How far a leaf spot is through its own change, given how far its
+     * tree is. The spots of a tree change shell by shell (see the class
+     * notes): the innermost shell takes {@link SeasonSettings#innerShare}
+     * of the tree's stretch, the shells further out share the rest
+     * equally, and each shell takes its whole part for the change of its
+     * spots. In autumn the far edge of the crown has the first part and
+     * the innermost shell the last; in spring it is the other way round.
      *
+     * @param tree      how far the tree is through its stretch, 0 to {@link #WHOLE}
      * @param twigFirst true if the spots right at the twigs go first (the
      *                  leaves of spring), false if the far edge of the
      *                  crown goes first (the fall of autumn)
-     */
-    private int order(boolean twigFirst, int depth, int x, int y, int z) {
-        int deepest = settings.deepest();
-        int deep = Math.max(1, Math.min(deepest, depth));
-        // 0 at the far edge of the crown, WHOLE - 1 right at the twig.
-        int place = (deep - 1) * (WHOLE - 1) / (deepest - 1);
-        if (twigFirst) {
-            place = WHOLE - 1 - place;
-        }
-        int scatter = PosHash.bits(PosHash.hash(SPOT_SALT, x, y, z), 10);
-        return (place * depthWeight + scatter * (WHOLE - depthWeight)) >> 10;
-    }
-
-    /**
-     * How far a spot is through its own change, given how far its tree is.
-     * A spot whose turn is {@code order} starts when the tree has done the
-     * matching part of the time that is not one spot's share, and then
-     * takes one share. At 0 no spot has begun, at {@link #WHOLE} all are
-     * done.
-     *
-     * @param tree  how far the tree is through its stretch, 0 to {@link #WHOLE}
-     * @param order the spot's turn, 0 to just under {@link #WHOLE}
+     * @param depth     the supply number Dynamic Trees keeps for the leaf block
      * @return 0 or less: not begun; {@link #WHOLE} or more: done
      */
-    private int spot(int tree, int order) {
-        return (tree * WHOLE - order * (WHOLE - spotShare)) / spotShare;
+    private int spot(int tree, boolean twigFirst, int depth) {
+        int deepest = settings.deepest();
+        int deep = Math.max(1, Math.min(deepest, depth));
+        int start;
+        int end;
+        if (deep == deepest) {
+            start = twigFirst ? 0 : WHOLE - innerShare;
+            end = start + innerShare;
+        } else {
+            // The shells further out, counted in the order of their turns.
+            int shells = deepest - 1;
+            int turn = twigFirst ? shells - deep : deep - 1;
+            int first = twigFirst ? innerShare : 0;
+            int outer = WHOLE - innerShare;
+            start = first + turn * outer / shells;
+            end = first + (turn + 1) * outer / shells;
+        }
+        // The smallest share and the most shells leave every shell a part of some length.
+        return (tree - start) * WHOLE / (end - start);
     }
 
     /** A span of days in units. */

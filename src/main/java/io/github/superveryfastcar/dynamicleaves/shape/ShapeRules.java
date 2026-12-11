@@ -211,13 +211,8 @@ public final class ShapeRules {
         if (size < WHOLE_BLOCK) {
             return box(settings, surround, variant, stage, twigSpot, whole, size);
         }
-        if (open == 0) {
-            return recipe;
-        }
-        if (settings.shape() == LeafShape.PLAIN || Surround.sheltered(surround)) {
-            return recipe | Recipe.FACES_BIT;
-        }
-        return inLeaf(settings, recipe, open, variant);
+        // A whole leaf block is drawn by the game, by the model it had before.
+        return Recipe.NONE;
     }
 
     /** The size of a leaf spot that is drawn as a whole block, in pixels. */
@@ -231,7 +226,8 @@ public final class ShapeRules {
      * @param surround what stands around the block ({@link Surround})
      */
     public static int size(ShapeSettings settings, int surround, LeafStage stage) {
-        return Math.min(stageSize(settings, stage), grownSize(settings, Surround.hold(surround)));
+        // Every leaf spot is a whole block in full leaf (coolcritter22, 2026-12-11): no smaller tips.
+        return stageSize(settings, stage);
     }
 
     /**
@@ -318,13 +314,12 @@ public final class ShapeRules {
             joined |= 1 << Direction.UP.ordinal();
         }
         int free = ~joined & Surround.OPEN_MASK;
-        if (joined == 0 || (whole & joined) == Surround.OPEN_MASK) {
-            // Nothing to lean on, or buried between whole leaf blocks: nothing to see.
+        if (joined == 0) {
+            // Nothing to lean on: nothing to see.
             return Recipe.withStage(Recipe.start(free, 0), stage);
         }
-        // In the plain shape a whole leaf block draws all its faces itself.
-        int floor = settings.shape() == LeafShape.PLAIN ? 0 : whole;
-        int recipe = Recipe.box(free, floor, size, stage);
+        // A whole leaf block draws all its faces itself, so the box draws none for it.
+        int recipe = Recipe.box(free, 0, size, stage);
         if (twigSpot && stage.bareBlock()) {
             recipe = Recipe.withTwig(Recipe.withVariant(recipe, variant), Surround.grow(surround), twigBase(surround));
         }
@@ -388,10 +383,6 @@ public final class ShapeRules {
     /** Outer faces, one card, one inner plane, a second card on a tip: as far as they fit under the limit. */
     private static int bushy(int recipe, int open, int openCount, int variant, ShapeSettings settings) {
         int result = recipe | Recipe.FACES_BIT;
-        if ("0".equals(System.getenv("DL_CARDS"))) {
-            // Look test (2026-12-10): no cards, and every block with an open side gets its one plane, whatever the budget.
-            return openCount == 0 ? result : result | onePlane(open, variant);
-        }
         int room = settings.maxFaces() - openCount;
         int cards = 0;
         if (room >= Recipe.FACES_PER_CARD) {

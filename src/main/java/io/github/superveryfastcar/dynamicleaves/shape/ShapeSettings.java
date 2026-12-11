@@ -32,7 +32,8 @@ package io.github.superveryfastcar.dynamicleaves.shape;
  *                   of Dynamic Trees (1 at the far edge of a crown, higher
  *                   toward the twig) a leaf spot that touches no branch
  *                   gets a twig as well
- * @param firstSize  the side of the clump of first leaves in spring
+ * @param firstSize  the side of the box of first leaves in spring, never
+ *                   under {@link #MIN_LEAVES}
  * @param halfSize   the side of the clump of half-grown leaves in spring
  * @param twigForks  how many thinner twigs leave the main twig of a mini
  *                   branch, 0 to 3. Each costs four faces on every leaf
@@ -41,7 +42,8 @@ package io.github.superveryfastcar.dynamicleaves.shape;
  *                   days before the first leaves; 0 for no buds
  * @param fallSize   the side of the clump a leaf block shrinks to in autumn
  *                   when most of its leaves are gone
- * @param lastSize   the side of the clump of last leaves in autumn
+ * @param lastSize   the side of the box of last leaves in autumn, never
+ *                   under {@link #MIN_LEAVES}
  */
 public record ShapeSettings(LeafShape shape, boolean fastLeaves, int maxFaces, int tipSides, int clumpSides,
                             int cardWidth, int cardHeight, int tuftSize, int tipSize, int clumpSize,
@@ -59,6 +61,14 @@ public record ShapeSettings(LeafShape shape, boolean fastLeaves, int maxFaces, i
     /** The smallest and largest side of a clump. */
     public static final int MIN_CLUMP = 4;
     public static final int MAX_CLUMP = 14;
+
+    /**
+     * The smallest side of a leaf box: half a block. coolcritter22
+     * (2026-12-10): "the super small ones should probably only be reserved
+     * for buds". So leaves are never drawn smaller than this, and only a
+     * bud is ({@link #MIN_BUD} to {@link #MAX_BUD}).
+     */
+    public static final int MIN_LEAVES = 8;
 
     /** The smallest and largest size of a card. */
     public static final int MIN_CARD = 16;
@@ -81,11 +91,11 @@ public record ShapeSettings(LeafShape shape, boolean fastLeaves, int maxFaces, i
      * 3 open sides and outermost tips from 4; cards 30 wide and 26 tall;
      * clumps of 12, 8 and 10; in winter a mini branch with three thinner
      * twigs on every leaf spot that touches a branch (with "more twigs":
-     * also from supply number 3); buds of 4; in spring leaf spots of 6,
-     * then 12; in autumn of 12 (halfway to the next), then 8, then 4.
+     * also from supply number 3); buds of 4; in spring leaf spots of 8,
+     * then 12; in autumn of 14 (halfway to the next), then 12, then 8.
      */
     public static final ShapeSettings DEFAULT = new ShapeSettings(LeafShape.MIXED, false, 6, 3, 4, 30, 26, 12, 8, 10,
-            WinterTwigs.NEAR, 3, 6, 12, MiniBranch.MAX_FORKS, 4, 8, 4);
+            WinterTwigs.NEAR, 3, 8, 12, MiniBranch.MAX_FORKS, 4, 12, 8);
 
     /** Forces every number into its allowed range. */
     public ShapeSettings {
@@ -104,11 +114,11 @@ public record ShapeSettings(LeafShape shape, boolean fastLeaves, int maxFaces, i
             winterTwigs = WinterTwigs.NEAR;
         }
         twigDepth = clamp(twigDepth, MIN_DEPTH, MAX_DEPTH);
-        firstSize = clamp(firstSize, MIN_CLUMP, MAX_CLUMP);
+        firstSize = clamp(firstSize, MIN_LEAVES, MAX_CLUMP);
         halfSize = clamp(halfSize, firstSize, MAX_CLUMP);
         twigForks = clamp(twigForks, 0, MiniBranch.MAX_FORKS);
         budSize = budSize <= 0 ? 0 : clamp(budSize, MIN_BUD, MAX_BUD);
-        lastSize = clamp(lastSize, MIN_CLUMP, MAX_CLUMP);
+        lastSize = clamp(lastSize, MIN_LEAVES, MAX_CLUMP);
         fallSize = clamp(fallSize, lastSize, MAX_CLUMP);
     }
 
