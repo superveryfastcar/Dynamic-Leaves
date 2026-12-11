@@ -133,11 +133,7 @@ final class QuadMaker {
         float[] hi = {bounds[3], bounds[4], bounds[5]};
         BakedQuad[] faces = new BakedQuad[6];
         for (Direction side : DIRECTIONS) {
-            // On a joined side the face lies in the side of the block and looks at the neighbor, like that face of
-            // a whole leaf block. So it takes the game's soft shadows there, as a whole block's face does: seen
-            // through the gaps of the faces in front of it, it is the same dark as the inside of any crown.
-            boolean joined = (free & 1 << side.ordinal()) == 0;
-            faces[side.ordinal()] = inPlace(sprite, side, lo, hi, tint, joined);
+            faces[side.ordinal()] = inPlace(sprite, side, lo, hi, tint);
         }
         return faces;
     }
@@ -146,23 +142,17 @@ final class QuadMaker {
      * One face of a box of leaves that shows the part of the leaf picture
      * a whole block would show at the same place.
      *
-     * <p>A face that is drawn back into its block must take no soft
-     * shadows. The game works those out for a face inside a block from
-     * the block itself, and a leaf block counts as a full block there:
-     * the face would come out much darker than the whole leaf blocks
-     * around it. Without them it is as bright as a whole block's face in
-     * the open, and it is still darkened by the direction it faces, like
-     * every face in the game. A face that lies in the side of its block
-     * can take soft shadows as any whole block's face does.</p>
+     * <p>Every face takes the game's soft shadows, as the faces of a
+     * whole leaf block do. For a face that is drawn back into its block
+     * that takes two patches, or the game would shade it much darker than
+     * a whole block's face in the same place: see
+     * {@link io.github.superveryfastcar.dynamicleaves.shape.LeafShade}.</p>
      *
-     * @param side      which face of the box
-     * @param lo        where the box starts along x, y and z, in pixels
-     * @param hi        where it ends
-     * @param occlusion whether the face takes soft shadows from its
-     *                  neighbors; only for a face in the side of the block
+     * @param side which face of the box
+     * @param lo   where the box starts along x, y and z, in pixels
+     * @param hi   where it ends
      */
-    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint,
-                                     boolean occlusion) {
+    private static BakedQuad inPlace(TextureAtlasSprite sprite, Direction side, float[] lo, float[] hi, int tint) {
         float[][] points = corners(side, lo, hi);
         Vector3f[] corners = new Vector3f[4];
         float[] u = new float[4];
@@ -200,7 +190,7 @@ final class QuadMaker {
                 }
             }
         }
-        return quad(sprite, corners, u, v, tint, true, occlusion);
+        return quad(sprite, corners, u, v, tint, true, true);
     }
 
     /**

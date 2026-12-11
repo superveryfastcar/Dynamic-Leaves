@@ -11,23 +11,40 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /**
- * Looks, once at start, whether the patch into Dynamic Trees
- * ({@link DynamicLeavesBlockMixin}) found the place it patches, and says so
- * in the log if it did not. The patch is optional ({@code require = 0}), so
- * without this a Dynamic Trees that changed would leave it out silently.
+ * Looks, once at start, whether each of Dynamic Leaves' patches into
+ * Dynamic Trees found the place it patches, and says so in the log if one
+ * did not. The patches are optional ({@code require = 0}), so without this
+ * a Dynamic Trees that changed would leave one out silently.
  *
  * <p>It reads the patched class as Mixin hands it over and looks for a call
- * to the patch's method inside {@code updateHydro}. It loads no class of the
- * game or of Dynamic Trees, which would be too early at this point.</p>
+ * to the patch's method inside the patched method. It loads no class of the
+ * game or of another mod, which would be too early at this point.</p>
+ *
+ * <p>The two patches into the drawing code ({@link ModelBlockRendererMixin},
+ * {@link SodiumLightDataMixin}) are not looked at here: they wrap a call
+ * (MixinExtras' {@code @WrapOperation}), which goes in after this look, so
+ * they would always seem missing. The game with a screen checks them while
+ * it runs ({@code LeafModels.checkShadePatch}).</p>
  */
 public final class DynamicLeavesMixinPlugin implements IMixinConfigPlugin {
 
-    /** The patch whose place is checked. */
-    private static final String HYDRO_MIXIN = "DynamicLeavesBlockMixin";
+    /**
+     * One patch: where it goes, and what is lost without it.
+     *
+     * @param mixin   the simple name of the patch's class
+     * @param method  the method it patches
+     * @param handler the patch's own method, which the patched method must call
+     * @param lost    what to tell in the log if the place was not found
+     */
+    record Patch(String mixin, String method, String handler, String lost) {
+    }
 
-    /** The method of Dynamic Trees it patches, and the name of the patch's own method. */
-    private static final String PATCHED_METHOD = "updateHydro";
-    private static final String HANDLER = "dynamicleaves$tellPlayers";
+    /** The optional patches of Dynamic Leaves into Dynamic Trees. */
+    static final List<Patch> PATCHES = List.of(
+            new Patch("DynamicLeavesBlockMixin", "updateHydro", "dynamicleaves$tellPlayers",
+                    "players' games may draw a few leaves one stage off in autumn and spring."),
+            new Patch("DynamicLeavesBlockMixin", "getShadeBrightness", "dynamicleaves$smallLeavesLetLightBy",
+                    "smaller leaves are drawn with thin dark lines on the leaf blocks around them."));
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -57,18 +74,17 @@ public final class DynamicLeavesMixinPlugin implements IMixinConfigPlugin {
     }
 
     /**
-     * After the patch went in: warns if {@code updateHydro} does not call
-     * the patch's method, which means the place it patches was not found.
+     * After a patch class went in: warns for each of its patches whose
+     * method is not called by the method it patches, which means the place
+     * it patches was not found.
      */
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-        if (!mixinClassName.endsWith("." + HYDRO_MIXIN)) {
-            return;
-        }
-        if (!callsHandler(targetClass)) {
-            LoggerFactory.getLogger("dynamicleaves").warn("Dynamic Leaves could not patch Dynamic Trees' {}.{} (its code"
-                    + " changed): players' games may draw a few leaves one stage off in autumn and spring.",
-                    targetClassName, PATCHED_METHOD);
+        for (Patch patch : PATCHES) {
+            if (mixinClassName.endsWith("." + patch.mixin()) && !callsHandler(targetClass, patch)) {
+                LoggerFactory.getLogger("dynamicleaves").warn("Dynamic Leaves could not patch {}.{} (its code changed): {}",
+                        targetClassName, patch.method(), patch.lost());
+            }
         }
     }
 
@@ -78,15 +94,16 @@ public final class DynamicLeavesMixinPlugin implements IMixinConfigPlugin {
      * in its own name.
      *
      * @param targetClass the class as patched
+     * @param patch       the patch to look for
      * @return true if the patch is in place
      */
-    static boolean callsHandler(ClassNode targetClass) {
+    static boolean callsHandler(ClassNode targetClass, Patch patch) {
         for (MethodNode method : targetClass.methods) {
-            if (!PATCHED_METHOD.equals(method.name)) {
+            if (!patch.method().equals(method.name)) {
                 continue;
             }
             for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction instanceof MethodInsnNode call && call.name.endsWith(HANDLER)) {
+                if (instruction instanceof MethodInsnNode call && call.name.endsWith(patch.handler())) {
                     return true;
                 }
             }
